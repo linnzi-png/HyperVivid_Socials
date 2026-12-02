@@ -1,0 +1,201 @@
+import { describe, expect, it } from "vitest";
+import { PublisherError, s256CodeChallenge, type AdapterContext, type PublishRequest } from "../index";
+import { createYouTubeAdapter } from "./youtube";
+import { FIXED_NOW, fakeFetch, json, mediaResponse, type FakeFetch } from "./fake-fetch.test-util";
+
+const MEDIA_URL = "https://storage.test/signed/v.mp4";
+const UPLOAD = "https://www.googleapis.com/upload/youtube/v3/videos";
+const SESSION = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=xyz";
+const context: AdapterContext = { tokens: { accessToken: "ya29.a", refreshToken: "1//r", scopes: [] } };
+
+function adapter(f: FakeFetch) {
+  return createYouTubeAdapter({ clientId: "cid", clientSecret: "sec", fetch: f.fetch, now: () => FIXED_NOW });
+}
+
+function request(overrides: Partial<PublishRequest> = {}): PublishRequest {
+  return {
+    account: { network: "youtube", kind: "channel", remoteId: "UC1", displayName: "Ch" },
+    format: "video",
+    title: "My video",
+    caption: "A description",
+    media: [{ id: "m1", kind: "video", mimeType: "video/mp4", sizeBytes: 4321, url: MEDIA_URL }],
+    visibility: "unlisted",
+    idempotencyKey: "k",
+    ...overrides,
+  };
+}
+
+async function rejection(promise: Promise<unknown>): Promise<PublisherError> {
+  try {
+    await promise;
+  } catch (error) {
+    expect(error).toBeInstanceOf(PublisherError);
+    return error as PublisherError;
+  }
+  throw new Error("expected a rejection");
+}
+
+function googleError(status: number, reason: string, headers: Record<string, string> = {}) {
+  return json({ error: { code: status, message: `msg ${reason}`, errors: [{ reason, domain: "youtube" }] } }, { status, headers });
+}
+
+describe("YouTube auth", () => {
+  it("asks for the exact scopes, offline access, consent, state and PKCE", async () => {
+    const challenge = await s256CodeChallenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk");
+    expect(challenge).toBe("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"); // RFC 7636 appendix B
+    const url = adapter(fakeFetch()).getAuthorizationUrl({ redirectUri: "https://app.test/cb", state: "s1", codeChallenge: challenge });
+    expect(url.origin + url.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+    expect(url.searchParams.get("scope")).toBe(
+      "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/yt-analytics.readonly",
+    );
+    expect(url.searchParams.get("access_type")).toBe("offline");
+    expect(url.searchParams.get("prompt")).toBe("consent");
+    expect(url.searchParams.get("response_type")).toBe("code");
+    expect(url.searchParams.get("client_id")).toBe("cid");
+    expect(url.searchParams.get("state")).toBe("s1");
+    expect(url.searchParams.get("code_challenge")).toBe(challenge);
+    expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+  });
+
+  it("exchanges a code with the verifier and parses space-separated scopes", async () => {
+    const f = fakeFetch().on("POST", "https://oauth2.googleapis.com/token", () =>
+      json({ access_token: "ya29.n", expires_in: 3599, refresh_token: "1//n", scope: "a b", token_type: "Bearer" }),
+    );
+    const tokens = await adapter(f).exchangeCode({ code: "4/c", redirectUri: "https://app.test/cb", codeVerifier: "ver" });
+    expect(tokens).toEqual({
+      accessToken: "ya29.n",
+      refreshToken: "1//n",
+      expiresAt: new Date(FIXED_NOW.getTime() + 3599_000),
+      scopes: ["a", "b"],
+    });
+    expect(f.calls[0]?.form.get("code_verifier")).toBe("ver");
+    expect(f.calls[0]?.form.get("grant_type")).toBe("authorization_code");
+  });
+
+  it("keeps the old refresh token when a refresh returns none", async () => {
+    const f = fakeFetch().on("POST", "https://oauth2.googleapis.com/token", () => json({ access_token: "ya29.r", expires_in: 3600 }));
+    const tokens = await adapter(f).refreshTokens({ accessToken: "old", refreshToken: "1//keep", scopes: ["x"] });
+    expect(tokens.refreshToken).toBe("1//keep");
+    expect(tokens.scopes).toEqual(["x"]);
+  });
+
+  it("maps invalid_grant on refresh to auth_expired", async () => {
+    const f = fakeFetch().on("POST", "https://oauth2.googleapis.com/token", () =>
+      json({ error: "invalid_grant", error_description: "Token has been expired or revoked." }, { status: 400 }),
+    );
+    expect((await rejection(adapter(f).refreshTokens(context.tokens))).code).toBe("auth_expired");
+  });
+
+  it("lists the user's channels", async () => {
+    const f = fakeFetch().on("GET", "https://www.googleapis.com/youtube/v3/channels", () =>
+      json({ items: [{ id: "UC1", snippet: { title: "Ana", customUrl: "@ana", thumbnails: { default: { url: "https://yt.test/a.jpg" } } } }] }),
+    );
+    expect(await adapter(f).listAccounts(context)).toEqual([
+      { network: "youtube", kind: "channel", remoteId: "UC1", displayName: "Ana", handle: "@ana", avatarUrl: "https://yt.test/a.jpg" },
+    ]);
+    expect(f.calls[0]?.url.searchParams.get("mine")).toBe("true");
+    expect(f.calls[0]?.url.searchParams.get("part")).toBe("snippet");
+  });
+
+  it("revokes the refresh token", async () => {
+    const f = fakeFetch().on("POST", "https://oauth2.googleapis.com/revoke", () => new Response(null, { status: 200 }));
+    await adapter(f).revoke?.(context.tokens);
+    expect(f.calls[0]?.form.get("token")).toBe("1//r");
+  });
+});
+
+describe("YouTube publish", () => {
+  it("opens a resumable session, then streams the file to it", async () => {
+    const f = fakeFetch()
+      .on("GET", MEDIA_URL, () => mediaResponse(4321))
+      .on("POST", UPLOAD, () => new Response(null, { status: 200, headers: { Location: SESSION } }))
+      .on("PUT", SESSION, () => json({ id: "vid123", status: { uploadStatus: "uploaded" } }, { status: 201 }));
+    const result = await adapter(f).publish(context, request({ options: { madeForKids: false } }));
+    expect(result).toEqual({
+      status: "published",
+      remotePostId: "vid123",
+      url: "https://www.youtube.com/watch?v=vid123",
+      publishedAt: FIXED_NOW,
+    });
+
+    const [start] = f.callsTo("POST", UPLOAD);
+    expect(start?.url.searchParams.get("uploadType")).toBe("resumable");
+    expect(start?.url.searchParams.get("part")).toBe("snippet,status");
+    expect(start?.headers.get("x-upload-content-length")).toBe("4321");
+    expect(start?.headers.get("x-upload-content-type")).toBe("video/mp4");
+    expect(start?.headers.get("authorization")).toBe("Bearer ya29.a");
+    expect(start?.json()).toEqual({
+      snippet: { title: "My video", description: "A description" },
+      status: { privacyStatus: "unlisted", selfDeclaredMadeForKids: false },
+    });
+
+    const [put] = f.callsTo("PUT", SESSION);
+    expect(put?.body.length).toBe(4321);
+    expect(put?.headers.get("content-type")).toBe("video/mp4");
+    expect(put?.headers.get("content-length")).toBe("4321");
+  });
+
+  it("maps a quotaExceeded 403 on session start to rate_limited and does not upload", async () => {
+    const f = fakeFetch()
+      .on("GET", MEDIA_URL, () => mediaResponse(10))
+      .on("POST", UPLOAD, () => googleError(403, "quotaExceeded"));
+    const error = await rejection(adapter(f).publish(context, request()));
+    expect(error.code).toBe("rate_limited");
+    expect(error.remoteCode).toBe("quotaExceeded");
+    expect(f.callsTo("PUT", SESSION)).toHaveLength(0);
+  });
+
+  it("maps an expired session (404) to a retryable error", async () => {
+    const f = fakeFetch()
+      .on("GET", MEDIA_URL, () => mediaResponse(10))
+      .on("POST", UPLOAD, () => new Response(null, { status: 200, headers: { Location: SESSION } }))
+      .on("PUT", SESSION, () => new Response("gone", { status: 404 }));
+    expect((await rejection(adapter(f).publish(context, request()))).code).toBe("network_unavailable");
+  });
+
+  it("validates description bytes and angle brackets", () => {
+    const a = adapter(fakeFetch());
+    expect(a.validate?.(request({ caption: "é".repeat(2501) })).map((i) => i.code)).toEqual(["caption_too_long"]);
+    expect(a.validate?.(request({ title: "<b>" })).map((i) => i.code)).toEqual(["invalid_option"]);
+  });
+});
+
+describe("YouTube status and errors", () => {
+  it("reports a processed video as published and a rejected one as media_rejected", async () => {
+    const statuses = [{ uploadStatus: "processed" }, { uploadStatus: "rejected", rejectionReason: "duplicate" }];
+    const f = fakeFetch().on("GET", "https://www.googleapis.com/youtube/v3/videos", () =>
+      json({ items: [{ id: "vid123", status: statuses.shift() }] }),
+    );
+    const a = adapter(f);
+    expect(await a.getPublishStatus(context, "vid123")).toMatchObject({ status: "published", remotePostId: "vid123" });
+    const error = await rejection(a.getPublishStatus(context, "vid123"));
+    expect(error.code).toBe("media_rejected");
+    expect(error.remoteCode).toBe("duplicate");
+  });
+
+  it("maps 401 to auth_expired", async () => {
+    const f = fakeFetch().on("GET", "https://www.googleapis.com/youtube/v3/channels", () => googleError(401, "authError"));
+    expect((await rejection(adapter(f).listAccounts(context))).code).toBe("auth_expired");
+  });
+
+  it("maps 429 with Retry-After", async () => {
+    const f = fakeFetch().on("GET", "https://www.googleapis.com/youtube/v3/channels", () =>
+      googleError(429, "rateLimitExceeded", { "Retry-After": "Wed, 02 Dec 2026 12:01:00 GMT" }),
+    );
+    const error = await rejection(adapter(f).listAccounts(context));
+    expect(error.code).toBe("rate_limited");
+    expect(error.retryAfterMs).toBe(60_000);
+  });
+
+  it("maps 503 to network_unavailable", async () => {
+    const f = fakeFetch().on("GET", "https://www.googleapis.com/youtube/v3/channels", () => googleError(503, "backendError"));
+    expect((await rejection(adapter(f).listAccounts(context))).code).toBe("network_unavailable");
+  });
+
+  it("maps a failed media download to an error without opening a session", async () => {
+    const f = fakeFetch().on("GET", MEDIA_URL, () => new Response("expired", { status: 403 }));
+    const error = await rejection(adapter(f).publish(context, request()));
+    expect(error.code).toBe("unknown");
+    expect(f.callsTo("POST", UPLOAD)).toHaveLength(0);
+  });
+});

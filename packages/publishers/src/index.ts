@@ -3,3 +3,8 @@ export * from "./errors";
 export * from "./capabilities";
 export * from "./validate";
 export * from "./registry";
+export type { OAuthAppConfig } from "./adapters/shared";
+export { s256CodeChallenge } from "./adapters/shared";
+export { createTikTokAdapter, planTikTokChunks, TIKTOK_SCOPES, type TikTokChunkPlan } from "./adapters/tiktok";
+export { createYouTubeAdapter, YOUTUBE_SCOPES } from "./adapters/youtube";
+export { createLinkedInAdapter, escapeLinkedInCommentary, LINKEDIN_API_VERSION, LINKEDIN_SCOPES } from "./adapters/linkedin";
