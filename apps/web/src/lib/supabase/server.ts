@@ -4,8 +4,9 @@ import { supabaseEnv } from "./env";
 
 /** Supabase client for Server Components, Server Functions and Route Handlers. */
 export async function createClient() {
-  const { url, publishableKey } = supabaseEnv();
+  // Read cookies first: it marks the render as request-time before env checks run.
   const cookieStore = await cookies();
+  const { url, publishableKey } = supabaseEnv();
   return createServerClient(url, publishableKey, {
     cookies: {
       getAll: () => cookieStore.getAll(),

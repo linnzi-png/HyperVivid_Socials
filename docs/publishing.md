@@ -1,0 +1,72 @@
+# Sign-in, connected accounts and publishing
+
+How the first usable loop works, and what has to be switched on for each piece.
+
+## The loop
+
+1. **Sign in.** Email and password through Supabase Auth (`/sign-up`, `/sign-in`), with "Continue with Google" behind `NEXT_PUBLIC_GOOGLE_SIGN_IN=1`. Every sign-up gets a creator workspace (foundation migration).
+2. **Connect an account.** `/accounts` > Connect sends the creator to the network's own consent screen (`/api/connect/<network>`), with a random `state` and a PKCE verifier in a 10-minute httpOnly cookie. The callback checks the state, swaps the code for tokens, lists every account the tokens can post to, and stores each one. Tokens are encrypted with AES-256-GCM (`TOKEN_ENCRYPTION_KEY`) before they reach the database, in `social_connection_tokens`, which no client role can read.
+3. **Create a post.** `/compose` uploads files straight from the browser to the private `post-media` bucket under `<workspace_id>/`, checks the caption, title and media against every picked network's limits, and saves the post with one target per account. "Post now" schedules it for now and runs the worker right after the response.
+4. **Publish.** The worker (`apps/web/src/lib/publishing/worker.ts`) runs every minute from `/api/cron/publish`. Each run fails targets stuck mid-publish, claims due targets (`claim_due_targets`, `for update skip locked`, so two runs never take the same one), refreshes tokens that are about to expire, publishes through the network's adapter, and polls targets the network is still processing.
+5. **See what happened.** `/posts` and `/home` show each account's result: published with a link, still processing, retrying, or failed with the reason.
+
+## Never twice, never lost
+
+- A target moves `scheduled -> publishing -> processing -> published | failed`. Only the service role can move it; creators can only schedule, unschedule or cancel the post, and a trigger mirrors that onto targets that haven't gone out.
+- Rate limits and network outages retry with backoff, up to 3 attempts. Anything else fails at once.
+- A target stuck in `publishing` for 15 minutes means the worker died mid-call. The network may or may not have the post, so it fails as `outcome_unknown` instead of retrying, and the creator checks before posting again.
+- Each target carries an idempotency key that adapters pass to networks that support one.
+- A post that has gone out can no longer be edited; it can be removed from Amplivid.
+
+This replaces the pgmq queue in `docs/spikes/scheduling-queue.md` with the same state machine claimed directly with `skip locked`: no second system to keep in sync, and the claim itself is the exactly-once guarantee.
+
+## Setup checklist
+
+### Supabase
+
+1. Apply `supabase/migrations/20261202200000_posting.sql` (tables, RLS, the `post-media` bucket and its policies).
+2. Auth > URL Configuration: Site URL `https://amplivid.com`; add redirect URLs `https://amplivid.com/auth/callback`, `http://localhost:3000/auth/callback` and the Vercel preview pattern.
+3. Auth > SMTP: the built-in sender only allows a few emails an hour. Set up a custom SMTP sender before inviting testers.
+4. Google sign-in (optional): Auth > Providers > Google with a Google Cloud OAuth client, then set `NEXT_PUBLIC_GOOGLE_SIGN_IN=1`.
+5. Storage: the Free plan caps uploads at 50 MB, so the composer does too. Raising it needs the Pro plan.
+6. The publish cron, once the app is deployed (store the secret in Vault first):
+
+```sql
+select vault.create_secret('<CRON_SECRET>', 'cron_secret');
+```
+
+```sql
+select cron.schedule('publish-worker', '* * * * *', $$
+  select net.http_post(
+    url := 'https://amplivid.com/api/cron/publish',
+    headers := jsonb_build_object(
+      'Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret')
+    ),
+    timeout_milliseconds := 300000
+  );
+$$);
+```
+
+### Vercel environment variables
+
+All of `.env.example` under "Web server only". `SUPABASE_SECRET_KEY`, `TOKEN_ENCRYPTION_KEY` and `CRON_SECRET` are secrets. Keep a copy of `TOKEN_ENCRYPTION_KEY` somewhere safe: without it every stored connection has to be made again.
+
+### Developer apps
+
+| Network | Env vars | Redirect URI to register |
+| --- | --- | --- |
+| TikTok | `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET` | `https://amplivid.com/api/connect/tiktok/callback` |
+| YouTube | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | `https://amplivid.com/api/connect/youtube/callback` |
+| LinkedIn | `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET` | `https://amplivid.com/api/connect/linkedin/callback` |
+| Instagram, Facebook | not built yet | |
+
+Add the `http://localhost:3000/...` versions too for local testing where the console allows it. A network shows "Connect" only when both of its values are set; otherwise `/accounts` says it is waiting on developer app approval.
+
+## What is verified
+
+- Database rules, claims and races: `supabase/tests/posting.test.ts` against Postgres.
+- Worker decisions (publish, retry, give up, reconnect, processing): `apps/web/src/lib/publishing/worker.test.ts` with a fake adapter.
+- Token encryption, OAuth state and PKCE: unit tests in `apps/web/src/lib`.
+- Each network adapter against the documented API shapes with a fake `fetch`: `packages/publishers/src/adapters/*.test.ts`.
+
+Not verified until the developer apps exist: a real connect and a real post on each network.
