@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  transpilePackages: ["@hypervivid/core", "@hypervivid/ui"],
+  transpilePackages: ["@hypervivid/core", "@hypervivid/ui", "@hypervivid/publishers"],
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {
