@@ -51,6 +51,7 @@ import {
   oauthForm,
   readJson,
   send,
+  uncertainOutcome,
   str,
   tokensFromResponse,
   type OAuthAppConfig,
@@ -174,13 +175,18 @@ export function createLinkedInAdapter(config: OAuthAppConfig): PublisherAdapter 
       post.content = { article: { source: request.link, title: request.title?.trim() || request.link } };
     }
 
-    const response = await send(http, `${REST}/posts`, {
-      method: "POST",
-      headers: restHeaders(context.tokens),
-      body: JSON.stringify(post),
-      ...(context.signal ? { signal: context.signal } : {}),
-    });
-    if (!response.ok) throw await apiError(response, "could not create the post");
+    let response: Response;
+    try {
+      response = await send(http, `${REST}/posts`, {
+        method: "POST",
+        headers: restHeaders(context.tokens),
+        body: JSON.stringify(post),
+        ...(context.signal ? { signal: context.signal } : {}),
+      });
+    } catch (error) {
+      throw uncertainOutcome(error);
+    }
+    if (!response.ok) throw uncertainOutcome(await apiError(response, "could not create the post"));
     await response.body?.cancel().catch(() => undefined);
     const postUrn = response.headers.get("x-restli-id");
     if (!postUrn) throw fail("linkedin", "unknown", "LinkedIn created the post but returned no x-restli-id.");

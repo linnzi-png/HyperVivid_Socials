@@ -12,6 +12,7 @@ export type PublisherErrorCode =
   | "media_rejected" // the file's format, size or length is not accepted
   | "duplicate" // the network says this exact post already exists
   | "network_unavailable" // timeouts, 5xx: safe to retry
+  | "outcome_unknown" // the request that makes a post live got no clear answer: it may be live, so never retry
   | "unknown";
 
 const RETRYABLE: ReadonlySet<PublisherErrorCode> = new Set(["rate_limited", "network_unavailable"]);

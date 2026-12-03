@@ -223,6 +223,20 @@ describe("TikTok publish", () => {
     expect(f.callsTo("PUT", "https://upload.tiktok.test/u")).toHaveLength(2);
   });
 
+  it("gives up on the last chunk as outcome_unknown, since TikTok may already be posting it", async () => {
+    const size = 2_000_000;
+    const f = fakeFetch()
+      .on("POST", `${API}/post/publish/creator_info/query/`, () => creatorInfo())
+      .on("GET", MEDIA_URL, () => mediaResponse(size))
+      .on("POST", `${API}/post/publish/video/init/`, () => json({ data: { publish_id: "p", upload_url: "https://upload.tiktok.test/u" }, error: ok }))
+      .on("PUT", "https://upload.tiktok.test/u", () => {
+        throw new TypeError("socket hang up");
+      });
+    const error = await rejection(adapter(f).publish(context, request({}, size)));
+    expect(error.code).toBe("outcome_unknown");
+    expect(error.retryable).toBe(false);
+  });
+
   it("refuses a visibility creator_info does not allow, before uploading anything", async () => {
     const f = publishRoutes(1000, ["SELF_ONLY"]);
     const error = await rejection(adapter(f).publish(context, request({ visibility: "public" })));

@@ -1,10 +1,11 @@
 "use client";
 
-import { useTransition } from "react";
+import { useState, useTransition } from "react";
 import { cancelPost, deletePost, retryPost } from "@/app/(app)/posts/actions";
 
 export function PostActions({ postId, canCancel, canRetry }: { postId: string; canCancel: boolean; canRetry: boolean }) {
   const [pending, start] = useTransition();
+  const [problem, setProblem] = useState<string | null>(null);
   const button = "text-sm font-semibold text-body underline hover:text-ink disabled:opacity-50";
   return (
     <div className="mt-3 flex flex-wrap gap-4">
@@ -24,12 +25,21 @@ export function PostActions({ postId, canCancel, canRetry }: { postId: string; c
         disabled={pending}
         onClick={() => {
           if (window.confirm("Delete this post from Amplivid? Anything already published stays on the network.")) {
-            start(() => deletePost(postId));
+            setProblem(null);
+            start(async () => {
+              const result = await deletePost(postId);
+              if (result) setProblem(result.error);
+            });
           }
         }}
       >
         Delete
       </button>
+      {problem ? (
+        <p role="alert" className="w-full text-sm text-body">
+          {problem}
+        </p>
+      ) : null}
     </div>
   );
 }

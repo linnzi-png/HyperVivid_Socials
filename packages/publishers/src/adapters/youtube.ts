@@ -46,6 +46,7 @@ import {
   oauthForm,
   readJson,
   send,
+  uncertainOutcome,
   str,
   tokensFromResponse,
   type OAuthAppConfig,
@@ -201,11 +202,17 @@ export function createYouTubeAdapter(config: OAuthAppConfig): PublisherAdapter {
       duplex: "half", // required by fetch for a streamed request body
       ...(context.signal ? { signal: context.signal } : {}),
     };
-    const upload = await send(http, location, init);
+    let upload: Response;
+    try {
+      upload = await send(http, location, init);
+    } catch (error) {
+      throw uncertainOutcome(error);
+    }
     if (upload.status === 404) {
+      // The session is gone, so no video was created from it: safe to start again.
       throw fail("youtube", "network_unavailable", "YouTube: the upload session expired; the upload will start again.");
     }
-    if (!upload.ok) throw await apiError(upload, "the upload failed");
+    if (!upload.ok) throw uncertainOutcome(await apiError(upload, "the upload failed"));
     const json = await readJson(upload);
     const videoId = isRecord(json) ? str(json.id) : undefined;
     if (!videoId) throw fail("youtube", "unknown", "YouTube accepted the upload but returned no video id.");

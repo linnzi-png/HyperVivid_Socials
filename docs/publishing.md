@@ -14,8 +14,10 @@ How the first usable loop works, and what has to be switched on for each piece.
 
 - A target moves `scheduled -> publishing -> processing -> published | failed`. Only the service role can move it; creators can only schedule, unschedule or cancel the post, and a trigger mirrors that onto targets that haven't gone out.
 - Rate limits and network outages retry with backoff, up to 3 attempts. Anything else fails at once.
+- The request that makes a post live (LinkedIn's create post, YouTube's upload, TikTok's last chunk) is different: if its answer is lost or is a server error, the post may be live, so it fails as `outcome_unknown` and is never retried automatically. Outages before that point still retry.
+- Each claimed target is handled on its own. If one can't be prepared (say, its media link can't be signed), it is retried later and the rest of the batch still goes out. A processing post whose token refresh fails briefly stays processing, so it is never sent twice.
 - A target stuck in `publishing` for 15 minutes means the worker died mid-call. The network may or may not have the post, so it fails as `outcome_unknown` instead of retrying, and the creator checks before posting again.
-- Each target carries an idempotency key that adapters pass to networks that support one.
+- Each target carries an idempotency key that adapters pass to networks that support one. None of TikTok, YouTube or LinkedIn takes one today, which is why the rules above exist.
 - A post that has gone out can no longer be edited; it can be removed from Amplivid.
 
 This replaces the pgmq queue in `docs/spikes/scheduling-queue.md` with the same state machine claimed directly with `skip locked`: no second system to keep in sync, and the claim itself is the exactly-once guarantee.

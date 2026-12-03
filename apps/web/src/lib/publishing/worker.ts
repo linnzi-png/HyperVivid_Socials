@@ -89,20 +89,56 @@ export async function runPublishCycle(deps: WorkerDeps): Promise<RunSummary> {
 
   summary.stale = await deps.store.failStale();
 
+  // Each target is handled on its own: one bad post never holds up the rest of the batch.
   for (const target of await deps.store.claimDue(deps.batchSize ?? 10)) {
-    const update = await publishTarget(deps, target, now);
-    await deps.store.updateTarget(target.id, update);
-    count(update);
+    let update: TargetUpdate;
+    try {
+      update = await publishTarget(deps, target, now);
+    } catch (error) {
+      // Thrown before or around the network call (storage, tokens), never by it:
+      // publishTarget catches everything adapter.publish throws. Nothing was sent.
+      update = retryOrFail(target, "prepare_failed", `Couldn't get this post ready to send: ${message(error)}`, undefined, now);
+    }
+    await save(deps, target, update, count);
   }
 
   for (const target of await deps.store.claimProcessing(deps.batchSize ?? 20)) {
-    const update = await checkTarget(deps, target, now);
-    if (update) {
-      await deps.store.updateTarget(target.id, update);
-      count(update);
+    let update: TargetUpdate | null;
+    try {
+      update = await checkTarget(deps, target, now);
+    } catch (error) {
+      console.error(`[publish] status check for target ${target.id} failed`, error);
+      update = null; // keep it processing and check again next run
     }
+    if (update) await save(deps, target, update, count);
   }
   return summary;
+}
+
+async function save(deps: WorkerDeps, target: ClaimedTarget, update: TargetUpdate, count: (u: TargetUpdate) => void) {
+  try {
+    await deps.store.updateTarget(target.id, update);
+    count(update);
+  } catch (error) {
+    // The target stays claimed; failStale settles it later without retrying.
+    console.error(`[publish] could not record the result for target ${target.id}`, error);
+  }
+}
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function retryOrFail(
+  target: ClaimedTarget,
+  errorCode: string,
+  lastError: string,
+  retryAfterMs: number | undefined,
+  now: () => Date,
+): TargetUpdate {
+  if (target.attempts >= MAX_ATTEMPTS) return failed(errorCode, lastError);
+  const backoffMs = retryAfterMs ?? 60_000 * 2 ** (target.attempts - 1);
+  return { status: "scheduled", nextCheckAt: new Date(now().getTime() + backoffMs), errorCode, lastError };
 }
 
 function failed(errorCode: string, lastError: string): TargetUpdate {
@@ -175,7 +211,9 @@ async function checkTarget(deps: WorkerDeps, target: ClaimedTarget, now: () => D
     return failed("processing_timeout", "The network did not finish processing this post within a day. Check it there.");
   }
   const ready = await prepare(deps, target, now);
-  if ("status" in ready) return ready;
+  // A transient problem getting ready (say, a token refresh hiccup) must not
+  // send it back to "scheduled": that would publish it a second time.
+  if ("status" in ready) return ready.status === "scheduled" ? null : ready;
   try {
     return fromResult(await ready.adapter.getPublishStatus({ tokens: ready.tokens }, target.remotePublishId), now);
   } catch (error) {
@@ -211,14 +249,6 @@ async function fromError(
   if (error.code === "auth_expired" && job.account) {
     await deps.store.markNeedsReconnect(job.account.connectionId);
   }
-  if (error.retryable && target.attempts < MAX_ATTEMPTS) {
-    const backoffMs = error.retryAfterMs ?? 60_000 * 2 ** (target.attempts - 1);
-    return {
-      status: "scheduled",
-      nextCheckAt: new Date(now().getTime() + backoffMs),
-      errorCode: error.code,
-      lastError: error.message,
-    };
-  }
-  return failed(error.code, error.message);
+  if (!error.retryable) return failed(error.code, error.message);
+  return retryOrFail(target, error.code, error.message, error.retryAfterMs, now);
 }

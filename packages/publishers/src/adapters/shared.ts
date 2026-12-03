@@ -173,6 +173,23 @@ export async function send(http: Http, input: string | URL, init: RequestInit): 
   }
 }
 
+/**
+ * For the request that makes a post live. If it fails in transit or with a
+ * server error, the network may still have created the post, and none of the
+ * networks accept an idempotency key, so a retry could post twice. Such
+ * failures become outcome_unknown, which is never retried automatically.
+ */
+export function uncertainOutcome(error: unknown): unknown {
+  if (!isPublisherError(error) || error.code !== "network_unavailable") return error;
+  const name = displayName(error.network);
+  return fail(
+    error.network,
+    "outcome_unknown",
+    `${error.message} The post may have gone up anyway, so Amplivid will not retry it on its own. Check ${name} before posting again.`,
+    { remoteCode: error.remoteCode, cause: error },
+  );
+}
+
 export function bearer(tokens: AuthTokens): string {
   return `Bearer ${tokens.accessToken}`;
 }

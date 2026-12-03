@@ -53,6 +53,7 @@ import {
   readChunks,
   readJson,
   send,
+  uncertainOutcome,
   str,
   tokensFromResponse,
   type Http,
@@ -530,5 +531,7 @@ async function putChunk(
       message,
     });
   }
-  throw lastError instanceof Error ? lastError : fail("tiktok", "network_unavailable", "TikTok: chunk upload failed.");
+  const error = lastError instanceof Error ? lastError : fail("tiktok", "network_unavailable", "TikTok: chunk upload failed.");
+  // The last chunk completes the post, so if its answer was lost TikTok may already be publishing it.
+  throw isLast ? uncertainOutcome(error) : error;
 }

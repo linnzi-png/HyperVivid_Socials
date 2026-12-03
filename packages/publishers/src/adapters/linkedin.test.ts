@@ -182,6 +182,18 @@ describe("LinkedIn errors", () => {
     expect((await rejection(adapter(f).listAccounts(context))).code).toBe("network_unavailable");
   });
 
+  it("never marks a lost or failed create-post answer as retryable, since the post may be live", async () => {
+    const dropped = fakeFetch().on("POST", "https://api.linkedin.com/rest/posts", () => {
+      throw new TypeError("socket hang up");
+    });
+    const lost = await rejection(adapter(dropped).publish(context, request()));
+    expect(lost.code).toBe("outcome_unknown");
+    expect(lost.retryable).toBe(false);
+
+    const gateway = fakeFetch().on("POST", "https://api.linkedin.com/rest/posts", () => new Response("", { status: 504 }));
+    expect((await rejection(adapter(gateway).publish(context, request()))).code).toBe("outcome_unknown");
+  });
+
   it("maps a duplicate-content 422 to duplicate", async () => {
     const f = fakeFetch().on("POST", "https://api.linkedin.com/rest/posts", () =>
       json({ message: "Content is a duplicate of urn:li:share:1", status: 422 }, { status: 422 }),

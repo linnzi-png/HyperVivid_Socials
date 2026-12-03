@@ -179,6 +179,55 @@ describe("publish worker", () => {
     expect(poll.updates[0]![1]).toMatchObject({ status: "published", remotePostId: "v1" });
   });
 
+  it("keeps a processing post processing when a token refresh fails briefly, so it is not published twice", async () => {
+    const expiring = job({ tokens: { accessToken: "old", refreshToken: "r", scopes: [], expiresAt: new Date(NOW.getTime() + 30_000) } });
+    const store = fakeStore([], expiring, [target({ network: "tiktok", remotePublishId: "pub_1", processingSince: NOW })]);
+    const adapter = fakeAdapter("tiktok", async () => ({ status: "published", remotePostId: "x", publishedAt: NOW }), {
+      refreshTokens: vi.fn(async () => {
+        throw new PublisherError({ network: "tiktok", code: "network_unavailable", message: "502" });
+      }),
+    });
+    await run(store, adapter);
+    expect(store.updates).toEqual([]);
+    expect(adapter.publish).not.toHaveBeenCalled();
+  });
+
+  it("records a target that can't be prepared and still sends the rest of the batch", async () => {
+    const store = fakeStore([target({ id: "broken" }), target({ id: "fine" })], job());
+    const loadJob = store.loadJob;
+    store.loadJob = async (t) => {
+      if (t.id === "broken") throw new Error("Couldn't sign the media URL.");
+      return loadJob(t);
+    };
+    const adapter = fakeAdapter("linkedin", async () => ({ status: "published", remotePostId: "1", publishedAt: NOW }));
+    const summary = await run(store, adapter);
+    expect(store.updates[0]).toEqual([
+      "broken",
+      {
+        status: "scheduled",
+        nextCheckAt: new Date(NOW.getTime() + 60_000),
+        errorCode: "prepare_failed",
+        lastError: "Couldn't get this post ready to send: Couldn't sign the media URL.",
+      },
+    ]);
+    expect(store.updates[1]).toEqual(["fine", expect.objectContaining({ status: "published" })]);
+    expect(summary).toMatchObject({ published: 1, retrying: 1 });
+  });
+
+  it("keeps going when one result can't be saved", async () => {
+    const store = fakeStore([target({ id: "a" }), target({ id: "b" })], job());
+    const updateTarget = store.updateTarget;
+    store.updateTarget = async (id, u) => {
+      if (id === "a") throw new Error("connection lost");
+      return updateTarget(id, u);
+    };
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const adapter = fakeAdapter("linkedin", async () => ({ status: "published", remotePostId: "1", publishedAt: NOW }));
+    await run(store, adapter);
+    expect(store.updates.map(([id]) => id)).toEqual(["b"]);
+    errors.mockRestore();
+  });
+
   it("keeps polling through a transient status-check error", async () => {
     const store = fakeStore([], job(), [target({ remotePublishId: "pub", processingSince: NOW })]);
     const adapter = fakeAdapter("linkedin", async () => ({ status: "published", remotePostId: "1", publishedAt: NOW }));

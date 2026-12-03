@@ -172,13 +172,18 @@ export async function retryPost(postId: string): Promise<void> {
   runWorkerSoon();
 }
 
-export async function deletePost(postId: string): Promise<void> {
-  if (!idInput.safeParse(postId).success) return;
+/** Returns a message for the person when the post could not be deleted. */
+export async function deletePost(postId: string): Promise<{ error: string } | undefined> {
+  if (!idInput.safeParse(postId).success) return { error: "That post was not found." };
   await requireWorkspace();
   const supabase = await createClient();
   const { data: media } = await supabase.from("post_media").select("storage_path").eq("post_id", postId);
-  const { error } = await supabase.from("posts").delete().eq("id", postId);
+  const { data: deleted, error } = await supabase.from("posts").delete().eq("id", postId).select("id");
   if (error) throw new Error(`Couldn't delete the post: ${error.message}`);
+  // Row security skips a post that is being sent right now, without an error.
+  // Its files must stay, because the worker still needs them.
+  if (!deleted?.length) return { error: "This post is being sent right now, so it can't be deleted yet. Try again in a few minutes." };
   if (media?.length) await supabase.storage.from("post-media").remove(media.map((m) => m.storage_path));
   refresh();
+  return undefined;
 }

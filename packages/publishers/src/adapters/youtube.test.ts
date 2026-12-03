@@ -153,6 +153,23 @@ describe("YouTube publish", () => {
     expect((await rejection(adapter(f).publish(context, request()))).code).toBe("network_unavailable");
   });
 
+  it("never retries an upload whose answer was lost or was a server error, since the video may exist", async () => {
+    for (const respond of [
+      () => {
+        throw new TypeError("connection reset");
+      },
+      () => googleError(500, "backendError"),
+    ]) {
+      const f = fakeFetch()
+        .on("GET", MEDIA_URL, () => mediaResponse(10))
+        .on("POST", UPLOAD, () => new Response(null, { status: 200, headers: { Location: SESSION } }))
+        .on("PUT", SESSION, respond);
+      const error = await rejection(adapter(f).publish(context, request()));
+      expect(error.code).toBe("outcome_unknown");
+      expect(error.retryable).toBe(false);
+    }
+  });
+
   it("validates description bytes and angle brackets", () => {
     const a = adapter(fakeFetch());
     expect(a.validate?.(request({ caption: "é".repeat(2501) })).map((i) => i.code)).toEqual(["caption_too_long"]);
