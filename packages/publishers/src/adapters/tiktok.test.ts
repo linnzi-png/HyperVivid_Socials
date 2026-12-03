@@ -209,7 +209,7 @@ describe("TikTok publish", () => {
       [`bytes ${2 * c}-${3 * c - 1}/${size}`, c],
       [`bytes ${3 * c}-${size - 1}/${size}`, size - 3 * c],
     ]);
-  });
+  }, 30_000); // moves 70 MB through the fake fetch; slow on shared CI runners
 
   it("retries a chunk once on a 5xx", async () => {
     const size = 2_000_000;
