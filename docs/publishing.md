@@ -26,7 +26,7 @@ This replaces the pgmq queue in `docs/spikes/scheduling-queue.md` with the same 
 
 ### Supabase
 
-1. Apply `supabase/migrations/20261202200000_posting.sql` (tables, RLS, the `post-media` bucket and its policies).
+1. Apply `supabase/migrations/20261203081705_posting.sql` (tables, RLS, the `post-media` bucket and its policies).
 2. Auth > URL Configuration: Site URL `https://amplivid.com`; add redirect URLs `https://amplivid.com/auth/callback`, `http://localhost:3000/auth/callback` and the Vercel preview pattern.
 3. Auth > SMTP: the built-in sender only allows a few emails an hour. Set up a custom SMTP sender before inviting testers.
 4. Google sign-in (optional): Auth > Providers > Google with a Google Cloud OAuth client, then set `NEXT_PUBLIC_GOOGLE_SIGN_IN=1`.
