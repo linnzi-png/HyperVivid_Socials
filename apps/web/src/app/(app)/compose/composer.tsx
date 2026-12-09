@@ -69,17 +69,40 @@ export interface ComposerInitial {
   /** ISO time the post is scheduled for, or null for a draft. */
   publishAt: string | null;
   media: (PostInput["media"][number] & { name: string })[];
+  campaignId: string | null;
+}
+
+/** What a new post starts from when it is opened from the planner: an idea, a campaign or a day on the calendar. */
+export interface ComposerStart {
+  caption?: string;
+  campaignId?: string;
+  ideaId?: string;
+  /** YYYY-MM-DD in the creator's own time zone. */
+  date?: string;
+}
+
+/** Nine in the morning on the given day, unless that has already passed. */
+function startTime(date: string | undefined): Date {
+  const soon = new Date(Date.now() + 60 * 60_000);
+  if (!date) return soon;
+  const morning = new Date(`${date}T09:00`);
+  return Number.isNaN(morning.getTime()) || morning < soon ? soon : morning;
 }
 
 export function Composer({
   workspaceId,
   accounts,
   initial,
+  start: startFrom,
+  campaigns = [],
   aiEnabled = false,
 }: {
   workspaceId: string;
   accounts: Account[];
   initial?: ComposerInitial;
+  start?: ComposerStart;
+  /** Campaigns the post can be filed under. */
+  campaigns?: { id: string; name: string }[];
   /** Whether AI writing is set up on this deployment. */
   aiEnabled?: boolean;
 }) {
@@ -87,13 +110,14 @@ export function Composer({
   const [selected, setSelected] = useState<string[]>(
     initial ? initial.connectionIds : accounts.filter((a) => a.ready).slice(0, 1).map((a) => a.id),
   );
-  const [caption, setCaption] = useState(initial?.caption ?? "");
+  const [caption, setCaption] = useState(initial?.caption ?? startFrom?.caption ?? "");
+  const [campaignId, setCampaignId] = useState(initial?.campaignId ?? startFrom?.campaignId ?? "");
   const [title, setTitle] = useState(initial?.title ?? "");
   const [visibility, setVisibility] = useState<"public" | "private">(initial?.visibility ?? "public");
-  const [mode, setMode] = useState<"now" | "schedule" | "draft">(initial ? (initial.publishAt ? "schedule" : "draft") : "now");
-  const [at, setAt] = useState(() =>
-    localDateTimeValue(initial?.publishAt ? new Date(initial.publishAt) : new Date(Date.now() + 60 * 60_000)),
+  const [mode, setMode] = useState<"now" | "schedule" | "draft">(
+    initial ? (initial.publishAt ? "schedule" : "draft") : startFrom?.date ? "schedule" : "now",
   );
+  const [at, setAt] = useState(() => localDateTimeValue(initial?.publishAt ? new Date(initial.publishAt) : startTime(startFrom?.date)));
   const [uploads, setUploads] = useState<Upload[]>(() =>
     (initial?.media ?? []).map(({ name, ...media }) => ({ key: media.path, name, state: "done" as const, media, saved: true })),
   );
@@ -183,6 +207,8 @@ export function Composer({
         visibility,
         connectionIds: selected,
         media,
+        campaignId: campaignId || null,
+        ideaId: initial ? undefined : startFrom?.ideaId,
         when: mode === "schedule" ? { mode, at: new Date(at).toISOString() } : { mode },
       });
       if (result.ok) router.push("/posts");
@@ -340,6 +366,18 @@ export function Composer({
             />
           ) : null}
         </fieldset>
+
+        {campaigns.length ? (
+          <div className={ui.card}>
+            <label htmlFor="campaign" className={ui.label}>Campaign</label>
+            <select id="campaign" value={campaignId} onChange={(e) => setCampaignId(e.target.value)} className={ui.input}>
+              <option value="">No campaign</option>
+              {campaigns.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
+          </div>
+        ) : null}
 
         <button type="submit" disabled={blocked} className={`${ui.primary} w-full`}>
           {pending ? "Saving…" : mode === "now" ? "Post now" : mode === "schedule" ? (initial ? "Save and schedule" : "Schedule post") : "Save draft"}

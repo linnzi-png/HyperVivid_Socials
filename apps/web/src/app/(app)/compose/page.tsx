@@ -1,18 +1,35 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
+import { z } from "zod";
 import { ui } from "@/components/app/ui";
 import { requireWorkspace } from "@/lib/auth";
 import { availability } from "@/lib/networks";
+import { getIdea, listCampaigns } from "@/lib/planner-data";
 import { listConnections } from "@/lib/posts";
 import { aiWritingEnabled } from "@/lib/ai/claude";
 import { Composer } from "./composer";
 
 export const metadata: Metadata = { title: "Create a post" };
 
-async function Loaded() {
+const one = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
+
+/** Where the planner sent the creator from: `?idea=`, `?campaign=` and `?date=` are all optional. */
+async function Loaded({ searchParams }: PageProps<"/compose">) {
+  const query = await searchParams;
+  const ideaId = z.uuid().safeParse(one(query.idea)).data;
+  const campaignParam = z.uuid().safeParse(one(query.campaign)).data;
+  const date = z.iso.date().safeParse(one(query.date)).data;
+
   const { workspace } = await requireWorkspace();
-  const connections = (await listConnections(workspace.id)).filter((c) => c.status === "active");
+  const [all, campaigns, idea] = await Promise.all([
+    listConnections(workspace.id),
+    listCampaigns(workspace.id),
+    ideaId ? getIdea(workspace.id, ideaId) : null,
+  ]);
+  const connections = all.filter((c) => c.status === "active");
+  const openIdea = idea?.status === "open" ? idea : null;
+  const campaignId = [openIdea?.campaignId, campaignParam].find((id) => id && campaigns.some((c) => c.id === id));
   if (connections.length === 0) {
     return (
       <div className={ui.card}>
@@ -24,6 +41,13 @@ async function Loaded() {
   return (
     <Composer
       aiEnabled={aiWritingEnabled()}
+      campaigns={campaigns.map((c) => ({ id: c.id, name: c.name }))}
+      start={{
+        caption: openIdea ? [openIdea.title, openIdea.notes].filter(Boolean).join("\n\n") : undefined,
+        ideaId: openIdea?.id,
+        campaignId: campaignId ?? undefined,
+        date,
+      }}
       workspaceId={workspace.id}
       accounts={connections.map((c) => ({
         id: c.id,
@@ -35,12 +59,12 @@ async function Loaded() {
   );
 }
 
-export default function ComposePage() {
+export default function ComposePage(props: PageProps<"/compose">) {
   return (
     <>
       <h1 className={`${ui.h1} mb-6`}>Create a post</h1>
       <Suspense fallback={<p className="text-muted">Loading…</p>}>
-        <Loaded />
+        <Loaded {...props} />
       </Suspense>
     </>
   );

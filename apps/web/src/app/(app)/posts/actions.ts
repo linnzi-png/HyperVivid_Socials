@@ -27,6 +27,10 @@ const postInput = z.object({
   visibility: z.enum(["public", "private"]),
   connectionIds: z.array(z.uuid()).max(20),
   media: z.array(mediaInput).max(20),
+  /** The campaign the post belongs to, or null for none. */
+  campaignId: z.uuid().nullable().optional(),
+  /** The saved idea this post was written from. It is marked as used once the post is saved. */
+  ideaId: z.uuid().optional(),
   when: z.discriminatedUnion("mode", [
     z.object({ mode: z.literal("draft") }),
     z.object({ mode: z.literal("now") }),
@@ -133,10 +137,15 @@ export async function createPost(raw: PostInput): Promise<PostResult> {
       title: input.title || null,
       format,
       visibility: input.visibility,
+      campaign_id: input.campaignId ?? null,
     })
     .select("id")
     .single();
-  if (postError || !post) return { ok: false, error: "Couldn't save the post. Try again." };
+  if (postError || !post) {
+    // The database refuses a campaign from another workspace or one that was just deleted.
+    if (postError?.code === "23503") return { ok: false, error: "That campaign no longer exists. Pick another one, or none." };
+    return { ok: false, error: "Couldn't save the post. Try again." };
+  }
 
   const undo = async (message: string): Promise<PostResult> => {
     await supabase.from("posts").delete().eq("id", post.id);
@@ -161,6 +170,15 @@ export async function createPost(raw: PostInput): Promise<PostResult> {
     if (error) return undo("Couldn't schedule the post. Try again.");
     if (input.when.mode === "now") runWorkerSoon();
   }
+  if (input.ideaId) {
+    // The post is saved either way; an idea that stays open is only a loose end, so it is logged, not surfaced.
+    const { error } = await supabase
+      .from("content_ideas")
+      .update({ status: "used", post_id: post.id })
+      .eq("workspace_id", workspace.id)
+      .eq("id", input.ideaId);
+    if (error) console.error("Marking the idea as used failed", error);
+  }
   refresh();
   return { ok: true, postId: post.id };
 }
@@ -181,12 +199,40 @@ export async function updatePost(postId: string, loadedAt: string, raw: PostInpu
   if (!checked.ok) return checked;
   const { input, format, publishAt } = checked;
 
+  // The campaign is the one thing about a post that can change after it has gone
+  // out, so it is saved on its own, and only if the post is still as the editor
+  // loaded it. The post's new last-changed time then carries into the main save.
+  let expected = loadedAt;
+  if (input.campaignId !== undefined) {
+    const { data: current, error: readError } = await supabase
+      .from("posts")
+      .select("campaign_id")
+      .eq("workspace_id", workspace.id)
+      .eq("id", postId)
+      .maybeSingle();
+    if (readError) return { ok: false, error: editError(readError) };
+    if (!current) return { ok: false, error: editError({ message: "post_not_found" }) };
+    if (current.campaign_id !== input.campaignId) {
+      const { data: moved, error: moveError } = await supabase
+        .from("posts")
+        .update({ campaign_id: input.campaignId })
+        .eq("workspace_id", workspace.id)
+        .eq("id", postId)
+        .eq("updated_at", loadedAt)
+        .select("updated_at");
+      if (moveError?.code === "23503") return { ok: false, error: "That campaign no longer exists. Pick another one, or none." };
+      if (moveError) return { ok: false, error: editError(moveError) };
+      if (!moved?.length) return { ok: false, error: editError({ message: "post_changed" }) };
+      expected = moved[0]!.updated_at as string;
+    }
+  }
+
   // One transaction in the database: it locks the post and its accounts, refuses
   // if anything has started going out, and otherwise saves every change and the
   // schedule together. A refused or failed save leaves the post exactly as it was.
   const { data: removed, error } = await supabase.rpc("save_post_edit", {
     p_post_id: postId,
-    p_expected_updated_at: loadedAt,
+    p_expected_updated_at: expected,
     p_caption: input.caption,
     p_title: input.title || null,
     p_format: format,

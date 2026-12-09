@@ -59,6 +59,16 @@ $$);
 
 All of `.env.example` under "Web server only". `SUPABASE_SECRET_KEY`, `TOKEN_ENCRYPTION_KEY` and `CRON_SECRET` are secrets. Keep a copy of `TOKEN_ENCRYPTION_KEY` somewhere safe: without it every stored connection has to be made again.
 
+### Growth Planner
+
+Home is the planner. It shows the week's posting goal with the streak of weeks that met it, a month calendar of scheduled and published posts with the campaigns running on each day, and the next ideas to post.
+
+- **Campaigns** (`/campaigns`) have a name, a goal in the creator's words, a start and end date and a colour. A post or an idea can belong to one. Archiving hides a campaign from the calendar and pickers; deleting it keeps its posts and ideas, without a campaign.
+- **Ideas** (`/ideas`) are one-line notes, optionally in a campaign. "Turn into a post" opens the composer with the idea as the caption and marks the idea as used once the post is saved.
+- **Weekly goal** is `workspaces.weekly_post_goal` (default 3, owner can change it). A post counts for the week its first account finished publishing.
+
+Dates on the planner are in the creator's own time zone and weeks start on Monday, so the goal and calendar are worked out in the browser (`apps/web/src/lib/planner.ts`). The database keeps a post or idea from pointing at another workspace's campaign: the foreign keys include `workspace_id`.
+
 ### AI writing
 
 "Write with AI" under the caption box asks Claude for three caption options, shaped for the networks picked and short enough for all of them. It shows only when `ANTHROPIC_API_KEY` is set (a secret). The creator's description and draft go to the Anthropic API; nothing else about the post or the account does.
