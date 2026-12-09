@@ -12,7 +12,7 @@ How the first usable loop works, and what has to be switched on for each piece.
 
 ## Editing, settings and deleting an account
 
-- **Edit.** A draft, or a scheduled post none of whose accounts has started going out, can be reopened at `/posts/<id>/edit`. Saving parks the post as a draft first, so the worker can't claim it half-changed, and schedules it again only after every change is saved. If a step fails the post stays a draft.
+- **Edit.** A draft, or a scheduled post none of whose accounts has started going out, can be reopened at `/posts/<id>/edit`. Saving calls `save_post_edit`, which makes the whole change in one database transaction: it locks the post and its targets, refuses if anything has started going out (leaving the schedule untouched), and otherwise saves the content, files, accounts and schedule together. The worker's claim skips locked posts, so it never sees a half-changed one, and two saves of the same post run one after the other.
 - **Settings.** `/settings` holds the profile name, a link to connected accounts, and Delete account, matching the labels the privacy policy and `/data-deletion` name.
 - **Delete account.** Order matters: uploaded files first (if that fails, nothing else has changed), then each network's access is revoked (best effort), then the auth user is deleted and the database removes the workspaces, posts, connections and tokens by cascade. Needs `SUPABASE_SECRET_KEY`.
 
@@ -32,7 +32,7 @@ This replaces the pgmq queue in `docs/spikes/scheduling-queue.md` with the same 
 
 ### Supabase
 
-1. Apply `supabase/migrations/20261203081705_posting.sql` (tables, RLS, the `post-media` bucket and its policies).
+1. Apply the migrations in `supabase/migrations/` in order (tables, RLS, the `post-media` bucket and its policies, then `save_post_edit`).
 2. Auth > URL Configuration: Site URL `https://amplivid.com`; add redirect URLs `https://amplivid.com/auth/callback`, `http://localhost:3000/auth/callback` and the Vercel preview pattern.
 3. Auth > SMTP: the built-in sender only allows a few emails an hour. Set up a custom SMTP sender before inviting testers.
 4. Google sign-in (optional): Auth > Providers > Google with a Google Cloud OAuth client, then set `NEXT_PUBLIC_GOOGLE_SIGN_IN=1`.

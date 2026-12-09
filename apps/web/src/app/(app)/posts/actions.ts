@@ -6,7 +6,7 @@ import { z } from "zod";
 import { isSocialNetwork } from "@hypervivid/core";
 import { CAPABILITIES, type MediaAsset, validatePost } from "@hypervivid/publishers";
 import { requireWorkspace } from "@/lib/auth";
-import { isEditable, planChanges } from "@/lib/post-edit";
+import { editError } from "@/lib/post-edit";
 import { createClient } from "@/lib/supabase/server";
 import { formatForNetwork, inferFormat } from "@/lib/publishing/format";
 import { runWorker } from "@/lib/publishing/run";
@@ -166,9 +166,9 @@ export async function createPost(raw: PostInput): Promise<PostResult> {
 }
 
 /**
- * Changes a draft or a scheduled post that hasn't started going out. The post
- * is unscheduled first, so the worker can't pick it up half-edited, and is
- * scheduled again only once every change has been saved.
+ * Changes a draft or a scheduled post that hasn't started going out. The
+ * database makes the change in one step (`save_post_edit`), so the worker can
+ * never pick the post up half-edited and two saves can't interleave.
  */
 export async function updatePost(postId: string, raw: PostInput): Promise<PostResult> {
   if (!z.uuid().safeParse(postId).success) return { ok: false, error: "That post was not found." };
@@ -178,76 +178,34 @@ export async function updatePost(postId: string, raw: PostInput): Promise<PostRe
   if (!checked.ok) return checked;
   const { input, format, publishAt } = checked;
 
-  const { data: current } = await supabase
-    .from("posts")
-    .select("id, status, post_targets (id, connection_id, status), post_media (id, storage_path)")
-    .eq("id", postId)
-    .eq("workspace_id", workspace.id)
-    .maybeSingle();
-  if (!current) return { ok: false, error: "That post was not found." };
-  const targets = (current.post_targets ?? []) as { id: string; connection_id: string | null; status: string }[];
-  const existingMedia = (current.post_media ?? []) as { id: string; storage_path: string }[];
-  if (!isEditable(current.status, targets.map((t) => t.status))) {
-    return { ok: false, error: "This post has already started going out, so it can't be changed. Create a new post instead." };
-  }
-
-  // Park it as a draft while it changes. The update only matches a post nobody has started sending.
-  if (current.status !== "draft") {
-    const { error } = await supabase.from("posts").update({ status: "draft" }).eq("id", postId);
-    if (error) return { ok: false, error: "Couldn't open the post for editing. Try again." };
-  }
-  const { data: parked } = await supabase.from("post_targets").select("status").eq("post_id", postId);
-  if (!isEditable("draft", (parked ?? []).map((t) => t.status))) {
-    return { ok: false, error: "This post started going out while you were editing, so it can't be changed." };
-  }
-
-  const fail = (message: string): PostResult => ({
-    ok: false,
-    error: `${message} The post was kept as a draft so nothing goes out half-changed.`,
+  // One transaction in the database: it locks the post and its accounts, refuses
+  // if anything has started going out, and otherwise saves every change and the
+  // schedule together. A refused or failed save leaves the post exactly as it was.
+  const { data: removed, error } = await supabase.rpc("save_post_edit", {
+    p_post_id: postId,
+    p_caption: input.caption,
+    p_title: input.title || null,
+    p_format: format,
+    p_visibility: input.visibility,
+    // Order in the list is the order on the post.
+    p_media: input.media.map((m) => ({
+      storage_path: m.path,
+      kind: m.kind,
+      mime_type: m.mimeType,
+      size_bytes: m.sizeBytes,
+      width: m.width ?? null,
+      height: m.height ?? null,
+      duration_seconds: m.durationSeconds ?? null,
+    })),
+    p_connection_ids: input.connectionIds,
+    p_publish_at: publishAt ? publishAt.toISOString() : null,
   });
+  if (error) return { ok: false, error: editError(error) };
 
-  const { error: postError } = await supabase
-    .from("posts")
-    .update({ caption: input.caption, title: input.title || null, format, visibility: input.visibility })
-    .eq("id", postId);
-  if (postError) return fail("Couldn't save your changes.");
-
-  const mediaPlan = planChanges(existingMedia.map((m) => m.storage_path), input.media.map((m) => m.path));
-  // Positions are rewritten from scratch so the order always matches what the creator sees.
-  if (existingMedia.length) {
-    const { error } = await supabase.from("post_media").delete().eq("post_id", postId);
-    if (error) return fail("Couldn't update your files.");
-  }
-  if (input.media.length) {
-    const { error } = await supabase.from("post_media").insert(mediaRows(postId, input.media));
-    if (error) return fail("Couldn't update your files.");
-  }
-  if (mediaPlan.remove.length) await supabase.storage.from("post-media").remove(mediaPlan.remove);
-
-  const targetPlan = planChanges(
-    targets.flatMap((t) => (t.connection_id ? [t.connection_id] : [])),
-    input.connectionIds,
-  );
-  const dropIds = targets.filter((t) => !t.connection_id || targetPlan.remove.includes(t.connection_id)).map((t) => t.id);
-  if (dropIds.length) {
-    const { error } = await supabase.from("post_targets").delete().in("id", dropIds);
-    if (error) return fail("Couldn't update the accounts.");
-  }
-  if (targetPlan.add.length) {
-    const { error } = await supabase
-      .from("post_targets")
-      .insert(targetPlan.add.map((connection_id) => ({ post_id: postId, connection_id })));
-    if (error) return fail("Couldn't update the accounts.");
-  }
-
-  if (publishAt) {
-    const { error } = await supabase
-      .from("posts")
-      .update({ status: "scheduled", publish_at: publishAt.toISOString() })
-      .eq("id", postId);
-    if (error) return fail("Couldn't schedule the post.");
-    if (input.when.mode === "now") runWorkerSoon();
-  }
+  // Files dropped from the post are only deleted once the save has gone through.
+  const dropped = (removed ?? []) as string[];
+  if (dropped.length) await supabase.storage.from("post-media").remove(dropped);
+  if (publishAt && input.when.mode === "now") runWorkerSoon();
   refresh();
   return { ok: true, postId };
 }

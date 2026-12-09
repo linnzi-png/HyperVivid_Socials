@@ -12,12 +12,11 @@ export function isEditable(postStatus: string, targetStatuses: readonly string[]
   return targetStatuses.every((s) => UNSENT.has(s));
 }
 
-/** Which items to add and which to remove to get from `current` to `wanted`. */
-export function planChanges(current: readonly string[], wanted: readonly string[]): { add: string[]; remove: string[] } {
-  const have = new Set(current);
-  const want = new Set(wanted);
-  return {
-    add: [...want].filter((x) => !have.has(x)),
-    remove: [...have].filter((x) => !want.has(x)),
-  };
+/** What to tell the person when `save_post_edit` refuses or fails. Nothing was changed in either case. */
+export function editError(error: { code?: string; message?: string }): string {
+  if (error.message?.includes("post_not_editable")) {
+    return "This post has already started going out, so it can't be changed. Create a new post instead.";
+  }
+  if (error.message?.includes("post_not_found")) return "That post was not found.";
+  return "Couldn't save your changes. Nothing was changed, so try again.";
 }

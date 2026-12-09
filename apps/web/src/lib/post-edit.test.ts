@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isEditable, planChanges } from "./post-edit";
+import { editError, isEditable } from "./post-edit";
 
 describe("isEditable", () => {
   it("allows drafts and scheduled posts nobody has started sending", () => {
@@ -17,16 +17,17 @@ describe("isEditable", () => {
   });
 });
 
-describe("planChanges", () => {
-  it("adds what is new and removes what is gone", () => {
-    expect(planChanges(["a", "b"], ["b", "c"])).toEqual({ add: ["c"], remove: ["a"] });
+describe("editError", () => {
+  it("says the post has started going out when the database refuses the edit", () => {
+    expect(editError({ code: "P0001", message: "post_not_editable" })).toMatch(/already started going out/);
   });
 
-  it("does nothing when both sides match, in any order", () => {
-    expect(planChanges(["a", "b"], ["b", "a"])).toEqual({ add: [], remove: [] });
+  it("says the post was not found when it is missing or belongs to another workspace", () => {
+    expect(editError({ code: "P0002", message: "post_not_found" })).toBe("That post was not found.");
   });
 
-  it("ignores duplicates", () => {
-    expect(planChanges(["a", "a"], ["b", "b"])).toEqual({ add: ["b"], remove: ["a"] });
+  it("tells the person nothing was changed for any other failure", () => {
+    expect(editError({ message: "connection reset" })).toMatch(/Nothing was changed/);
+    expect(editError({})).toMatch(/Nothing was changed/);
   });
 });
