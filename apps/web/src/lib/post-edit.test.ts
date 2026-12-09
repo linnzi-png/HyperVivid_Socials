@@ -22,6 +22,10 @@ describe("editError", () => {
     expect(editError({ code: "P0001", message: "post_not_editable" })).toMatch(/already started going out/);
   });
 
+  it("asks the person to reload when the post changed after they opened it", () => {
+    expect(editError({ code: "P0001", message: "post_changed" })).toMatch(/Reload the page/);
+  });
+
   it("says the post was not found when it is missing or belongs to another workspace", () => {
     expect(editError({ code: "P0002", message: "post_not_found" })).toBe("That post was not found.");
   });

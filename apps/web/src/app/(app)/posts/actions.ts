@@ -168,10 +168,13 @@ export async function createPost(raw: PostInput): Promise<PostResult> {
 /**
  * Changes a draft or a scheduled post that hasn't started going out. The
  * database makes the change in one step (`save_post_edit`), so the worker can
- * never pick the post up half-edited and two saves can't interleave.
+ * never pick the post up half-edited and two saves can't interleave. `loadedAt`
+ * is the post's last-changed time as the editor loaded it; if someone saved it
+ * since, this save is refused instead of overwriting their work.
  */
-export async function updatePost(postId: string, raw: PostInput): Promise<PostResult> {
+export async function updatePost(postId: string, loadedAt: string, raw: PostInput): Promise<PostResult> {
   if (!z.uuid().safeParse(postId).success) return { ok: false, error: "That post was not found." };
+  if (!z.iso.datetime({ offset: true }).safeParse(loadedAt).success) return { ok: false, error: editError({ message: "post_changed" }) };
   const { workspace } = await requireWorkspace();
   const supabase = await createClient();
   const checked = await checkPost(raw, workspace.id, supabase);
@@ -183,6 +186,7 @@ export async function updatePost(postId: string, raw: PostInput): Promise<PostRe
   // schedule together. A refused or failed save leaves the post exactly as it was.
   const { data: removed, error } = await supabase.rpc("save_post_edit", {
     p_post_id: postId,
+    p_expected_updated_at: loadedAt,
     p_caption: input.caption,
     p_title: input.title || null,
     p_format: format,

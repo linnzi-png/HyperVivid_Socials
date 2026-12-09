@@ -17,6 +17,9 @@ export function editError(error: { code?: string; message?: string }): string {
   if (error.message?.includes("post_not_editable")) {
     return "This post has already started going out, so it can't be changed. Create a new post instead.";
   }
+  if (error.message?.includes("post_changed")) {
+    return "This post was changed somewhere else after you opened it. Reload the page to see the latest version, then make your changes again.";
+  }
   if (error.message?.includes("post_not_found")) return "That post was not found.";
   return "Couldn't save your changes. Nothing was changed, so try again.";
 }

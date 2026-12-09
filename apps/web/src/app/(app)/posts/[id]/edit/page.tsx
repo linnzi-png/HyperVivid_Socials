@@ -36,6 +36,7 @@ async function Loaded({ params }: PageProps<"/posts/[id]/edit">) {
       accounts={accounts.map((c) => ({ id: c.id, network: c.network, name: c.displayName, ready: availability(c.network) === "ready" }))}
       initial={{
         postId: post.id,
+        updatedAt: post.updatedAt,
         caption: post.caption,
         title: post.title ?? "",
         visibility: post.visibility,

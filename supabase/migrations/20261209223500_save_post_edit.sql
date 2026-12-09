@@ -4,9 +4,13 @@
 -- claim skips locked rows, so it can never pick up a half-changed post, and a
 -- second save of the same post waits its turn. If the post has started going
 -- out, the edit is refused and nothing changes: the schedule stays as it was.
+-- It is also refused when the post changed after the editor loaded it (another
+-- tab or teammate saved first), so an old copy can never overwrite newer work
+-- or reattach files that the newer save removed.
 
 create function public.save_post_edit(
   p_post_id uuid,
+  p_expected_updated_at timestamptz,
   p_caption text,
   p_title text,
   p_format public.post_format,
@@ -19,15 +23,20 @@ language plpgsql security definer set search_path = '' as $$
 declare
   ws uuid;
   post_status public.post_status;
+  last_change timestamptz;
   conns uuid[] := coalesce(p_connection_ids, '{}');
   media jsonb := coalesce(p_media, '[]'::jsonb);
   old_alt jsonb;
   removed text[];
 begin
-  select p.workspace_id, p.status into ws, post_status
+  select p.workspace_id, p.status, p.updated_at into ws, post_status, last_change
   from public.posts p where p.id = p_post_id for update;
   if ws is null or not private.is_workspace_member(ws) then
     raise exception 'post_not_found' using errcode = 'P0002';
+  end if;
+
+  if last_change is distinct from p_expected_updated_at then
+    raise exception 'post_changed' using errcode = 'P0001';
   end if;
 
   perform 1 from public.post_targets t where t.post_id = p_post_id for update;
@@ -74,9 +83,9 @@ begin
 end;
 $$;
 
-revoke all on function public.save_post_edit(uuid, text, text, public.post_format, public.post_visibility, jsonb, uuid[], timestamptz)
+revoke all on function public.save_post_edit(uuid, timestamptz, text, text, public.post_format, public.post_visibility, jsonb, uuid[], timestamptz)
   from public, anon;
-grant execute on function public.save_post_edit(uuid, text, text, public.post_format, public.post_visibility, jsonb, uuid[], timestamptz)
+grant execute on function public.save_post_edit(uuid, timestamptz, text, text, public.post_format, public.post_visibility, jsonb, uuid[], timestamptz)
   to authenticated, service_role;
 
 -- The claim now also takes a shared lock on the post. A post that is being

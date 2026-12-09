@@ -59,6 +59,8 @@ function localDateTimeValue(date: Date): string {
 /** A saved post opened for editing. */
 export interface ComposerInitial {
   postId: string;
+  /** When the post last changed, as loaded. The save is refused if it has changed since. */
+  updatedAt: string;
   caption: string;
   title: string;
   visibility: "public" | "private";
@@ -162,7 +164,7 @@ export function Composer({ workspaceId, accounts, initial }: { workspaceId: stri
   function submit() {
     setError(null);
     start(async () => {
-      const save = initial ? updatePost.bind(null, initial.postId) : createPost;
+      const save = initial ? updatePost.bind(null, initial.postId, initial.updatedAt) : createPost;
       const result = await save({
         caption,
         title: title || undefined,

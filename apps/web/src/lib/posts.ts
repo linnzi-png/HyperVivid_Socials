@@ -109,6 +109,8 @@ export interface EditablePost {
   visibility: "public" | "private";
   status: "draft" | "scheduled" | "cancelled";
   publishAt: string | null;
+  /** When the post last changed, exactly as the database gave it. Sent back on save to detect a newer change. */
+  updatedAt: string;
   connectionIds: string[];
   targetStatuses: TargetStatus[];
   media: {
@@ -128,7 +130,7 @@ export async function getPostForEdit(workspaceId: string, postId: string): Promi
   const { data, error } = await supabase
     .from("posts")
     .select(
-      "id, caption, title, visibility, status, publish_at, post_targets (connection_id, status), post_media (storage_path, kind, mime_type, size_bytes, position, width, height, duration_seconds)",
+      "id, caption, title, visibility, status, publish_at, updated_at, post_targets (connection_id, status), post_media (storage_path, kind, mime_type, size_bytes, position, width, height, duration_seconds)",
     )
     .eq("workspace_id", workspaceId)
     .eq("id", postId)
@@ -146,6 +148,7 @@ export async function getPostForEdit(workspaceId: string, postId: string): Promi
     visibility: data.visibility === "public" ? "public" : "private",
     status: data.status,
     publishAt: data.publish_at,
+    updatedAt: data.updated_at,
     connectionIds: targets.flatMap((t) => (t.connection_id ? [t.connection_id] : [])),
     targetStatuses: targets.map((t) => t.status),
     media: media.map((m) => ({

@@ -217,7 +217,7 @@ describe("posts and targets", () => {
 });
 
 describe("editing an unsent post", () => {
-  const edit = `select public.save_post_edit($1, $2, null, 'text', 'public', $3::jsonb, $4::uuid[], $5) as removed`;
+  const edit = `select public.save_post_edit($1, (select updated_at from public.posts where id = $1), $2, null, 'text', 'public', $3::jsonb, $4::uuid[], $5) as removed`;
   const file = (ws: string, name: string) => ({
     storage_path: `${ws}/uploads/${name}`, kind: "image", mime_type: "image/png", size_bytes: 10,
   });
@@ -282,6 +282,24 @@ describe("editing an unsent post", () => {
         expect(post.rows[0]).toEqual({ caption: "hello", status: "scheduled" });
         const targets = await q.query("select status from public.post_targets where post_id = $1 order by status", [postId]);
         expect(targets.rows.map((r) => r.status).sort()).toEqual(["publishing", "scheduled"]);
+      });
+    } finally {
+      await db.query("delete from public.posts where id = $1", [postId]);
+    }
+  });
+
+  it("a save from an out-of-date copy is refused, so it cannot overwrite a newer save", async () => {
+    const postId = await postWithTargets(wsA, [connA]);
+    try {
+      await as(db, user(alice), async (q) => {
+        await rejects(
+          q,
+          "select public.save_post_edit($1, $2, 'stale', null, 'text', 'public', '[]'::jsonb, $3::uuid[], null)",
+          [postId, new Date(Date.now() - 86_400_000).toISOString(), [connA]],
+          /post_changed/,
+        );
+        const post = await q.query("select caption from public.posts where id = $1", [postId]);
+        expect(post.rows[0].caption).toBe("hello");
       });
     } finally {
       await db.query("delete from public.posts where id = $1", [postId]);
