@@ -412,6 +412,41 @@ describe("publish worker claims", () => {
   });
 });
 
+describe("AI usage limit", () => {
+  const record = "select public.record_ai_request($1, 'caption', $2) as allowed";
+
+  it("counts requests up to the daily limit, then refuses without counting", async () => {
+    await as(db, user(alice), async (q) => {
+      for (let i = 0; i < 3; i++) {
+        expect((await q.query(record, [wsA, 3])).rows[0].allowed).toBe(true);
+      }
+      expect((await q.query(record, [wsA, 3])).rows[0].allowed).toBe(false);
+      const usage = await q.query("select requests from public.ai_usage where workspace_id = $1", [wsA]);
+      expect(usage.rows).toEqual([{ requests: 3 }]);
+    });
+  });
+
+  it("a limit below one allows nothing", async () => {
+    await as(db, user(alice), async (q) => {
+      expect((await q.query(record, [wsA, 0])).rows[0].allowed).toBe(false);
+    });
+  });
+
+  it("only members can count against a workspace, and nobody can edit the count directly", async () => {
+    await as(db, user(bob), (q) => rejects(q, record, [wsA, 3], /not a member/));
+    await as(db, anon, (q) => rejects(q, record, [wsA, 3], /permission denied/));
+    await as(db, user(alice), async (q) => {
+      await q.query(record, [wsA, 3]);
+      await rejects(q, "update public.ai_usage set requests = 0 where workspace_id = $1", [wsA], /permission denied/);
+      await rejects(q, "delete from public.ai_usage where workspace_id = $1", [wsA], /permission denied/);
+    });
+    await as(db, user(bob), async (q) => {
+      const seen = await q.query("select 1 from public.ai_usage where workspace_id = $1", [wsA]);
+      expect(seen.rowCount).toBe(0);
+    });
+  });
+});
+
 describe("media", () => {
   it("members store media only under their own workspace folder", async () => {
     await as(db, user(alice), async (q) => {

@@ -59,6 +59,12 @@ $$);
 
 All of `.env.example` under "Web server only". `SUPABASE_SECRET_KEY`, `TOKEN_ENCRYPTION_KEY` and `CRON_SECRET` are secrets. Keep a copy of `TOKEN_ENCRYPTION_KEY` somewhere safe: without it every stored connection has to be made again.
 
+### AI writing
+
+"Write with AI" under the caption box asks Claude for three caption options, shaped for the networks picked and short enough for all of them. It shows only when `ANTHROPIC_API_KEY` is set (a secret). The creator's description and draft go to the Anthropic API; nothing else about the post or the account does.
+
+Each workspace gets 40 requests a day (UTC), counted in `public.ai_usage` by `public.record_ai_request` before the request goes out. Change `AI_DAILY_LIMIT` in `apps/web/src/lib/ai/captions.ts` to move the limit. One request costs well under a cent.
+
 ### Developer apps
 
 | Network | Env vars | Redirect URI to register |

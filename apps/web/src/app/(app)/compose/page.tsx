@@ -5,6 +5,7 @@ import { ui } from "@/components/app/ui";
 import { requireWorkspace } from "@/lib/auth";
 import { availability } from "@/lib/networks";
 import { listConnections } from "@/lib/posts";
+import { aiWritingEnabled } from "@/lib/ai/claude";
 import { Composer } from "./composer";
 
 export const metadata: Metadata = { title: "Create a post" };
@@ -22,6 +23,7 @@ async function Loaded() {
   }
   return (
     <Composer
+      aiEnabled={aiWritingEnabled()}
       workspaceId={workspace.id}
       accounts={connections.map((c) => ({
         id: c.id,

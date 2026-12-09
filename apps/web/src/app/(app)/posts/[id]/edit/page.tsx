@@ -8,6 +8,7 @@ import { requireWorkspace } from "@/lib/auth";
 import { availability } from "@/lib/networks";
 import { isEditable } from "@/lib/post-edit";
 import { getPostForEdit, listConnections } from "@/lib/posts";
+import { aiWritingEnabled } from "@/lib/ai/claude";
 import { Composer } from "../../../compose/composer";
 
 export const metadata: Metadata = { title: "Edit post" };
@@ -32,6 +33,7 @@ async function Loaded({ params }: PageProps<"/posts/[id]/edit">) {
   const accounts = connections.filter((c) => c.status === "active" || post.connectionIds.includes(c.id));
   return (
     <Composer
+      aiEnabled={aiWritingEnabled()}
       workspaceId={workspace.id}
       accounts={accounts.map((c) => ({ id: c.id, network: c.network, name: c.displayName, ready: availability(c.network) === "ready" }))}
       initial={{

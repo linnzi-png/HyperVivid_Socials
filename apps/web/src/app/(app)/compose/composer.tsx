@@ -8,6 +8,7 @@ import { ui } from "@/components/app/ui";
 import { createClient } from "@/lib/supabase/client";
 import { formatForNetwork, inferFormat } from "@/lib/publishing/format";
 import { createPost, updatePost, type PostInput } from "../posts/actions";
+import { AiWriter } from "./ai-writer";
 
 const MAX_FILE_BYTES = 50 * 1024 * 1024; // Supabase Free plan upload cap.
 
@@ -70,7 +71,18 @@ export interface ComposerInitial {
   media: (PostInput["media"][number] & { name: string })[];
 }
 
-export function Composer({ workspaceId, accounts, initial }: { workspaceId: string; accounts: Account[]; initial?: ComposerInitial }) {
+export function Composer({
+  workspaceId,
+  accounts,
+  initial,
+  aiEnabled = false,
+}: {
+  workspaceId: string;
+  accounts: Account[];
+  initial?: ComposerInitial;
+  /** Whether AI writing is set up on this deployment. */
+  aiEnabled?: boolean;
+}) {
   const router = useRouter();
   const [selected, setSelected] = useState<string[]>(
     initial ? initial.connectionIds : accounts.filter((a) => a.ready).slice(0, 1).map((a) => a.id),
@@ -216,6 +228,9 @@ export function Composer({ workspaceId, accounts, initial }: { workspaceId: stri
               );
             })}
           </p>
+          {aiEnabled ? (
+            <AiWriter networks={[...new Set(picked.map((a) => a.network))]} draft={caption} onPick={setCaption} />
+          ) : null}
         </div>
 
         <div>
