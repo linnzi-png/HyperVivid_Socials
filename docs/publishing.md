@@ -10,6 +10,12 @@ How the first usable loop works, and what has to be switched on for each piece.
 4. **Publish.** The worker (`apps/web/src/lib/publishing/worker.ts`) runs every minute from `/api/cron/publish`. Each run fails targets stuck mid-publish, claims due targets (`claim_due_targets`, `for update skip locked`, so two runs never take the same one), refreshes tokens that are about to expire, publishes through the network's adapter, and polls targets the network is still processing.
 5. **See what happened.** `/posts` and `/home` show each account's result: published with a link, still processing, retrying, or failed with the reason.
 
+## Editing, settings and deleting an account
+
+- **Edit.** A draft, or a scheduled post none of whose accounts has started going out, can be reopened at `/posts/<id>/edit`. Saving parks the post as a draft first, so the worker can't claim it half-changed, and schedules it again only after every change is saved. If a step fails the post stays a draft.
+- **Settings.** `/settings` holds the profile name, a link to connected accounts, and Delete account, matching the labels the privacy policy and `/data-deletion` name.
+- **Delete account.** Order matters: uploaded files first (if that fails, nothing else has changed), then each network's access is revoked (best effort), then the auth user is deleted and the database removes the workspaces, posts, connections and tokens by cascade. Needs `SUPABASE_SECRET_KEY`.
+
 ## Never twice, never lost
 
 - A target moves `scheduled -> publishing -> processing -> published | failed`. Only the service role can move it; creators can only schedule, unschedule or cancel the post, and a trigger mirrors that onto targets that haven't gone out.

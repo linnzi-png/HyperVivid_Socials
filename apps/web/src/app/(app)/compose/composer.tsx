@@ -7,7 +7,7 @@ import { CAPABILITIES, characterCount, validatePost } from "@hypervivid/publishe
 import { ui } from "@/components/app/ui";
 import { createClient } from "@/lib/supabase/client";
 import { formatForNetwork, inferFormat } from "@/lib/publishing/format";
-import { createPost, type PostInput } from "../posts/actions";
+import { createPost, updatePost, type PostInput } from "../posts/actions";
 
 const MAX_FILE_BYTES = 50 * 1024 * 1024; // Supabase Free plan upload cap.
 
@@ -24,6 +24,8 @@ interface Upload {
   state: "uploading" | "done" | "error";
   error?: string;
   media?: PostInput["media"][number];
+  /** Already attached to the saved post: its file is only deleted once the edit is saved. */
+  saved?: boolean;
 }
 
 function readMediaInfo(file: File): Promise<{ width?: number; height?: number; durationSeconds?: number }> {
@@ -54,15 +56,33 @@ function localDateTimeValue(date: Date): string {
   return new Date(date.getTime() - offset).toISOString().slice(0, 16);
 }
 
-export function Composer({ workspaceId, accounts }: { workspaceId: string; accounts: Account[] }) {
+/** A saved post opened for editing. */
+export interface ComposerInitial {
+  postId: string;
+  caption: string;
+  title: string;
+  visibility: "public" | "private";
+  connectionIds: string[];
+  /** ISO time the post is scheduled for, or null for a draft. */
+  publishAt: string | null;
+  media: (PostInput["media"][number] & { name: string })[];
+}
+
+export function Composer({ workspaceId, accounts, initial }: { workspaceId: string; accounts: Account[]; initial?: ComposerInitial }) {
   const router = useRouter();
-  const [selected, setSelected] = useState<string[]>(accounts.filter((a) => a.ready).slice(0, 1).map((a) => a.id));
-  const [caption, setCaption] = useState("");
-  const [title, setTitle] = useState("");
-  const [visibility, setVisibility] = useState<"public" | "private">("public");
-  const [mode, setMode] = useState<"now" | "schedule" | "draft">("now");
-  const [at, setAt] = useState(() => localDateTimeValue(new Date(Date.now() + 60 * 60_000)));
-  const [uploads, setUploads] = useState<Upload[]>([]);
+  const [selected, setSelected] = useState<string[]>(
+    initial ? initial.connectionIds : accounts.filter((a) => a.ready).slice(0, 1).map((a) => a.id),
+  );
+  const [caption, setCaption] = useState(initial?.caption ?? "");
+  const [title, setTitle] = useState(initial?.title ?? "");
+  const [visibility, setVisibility] = useState<"public" | "private">(initial?.visibility ?? "public");
+  const [mode, setMode] = useState<"now" | "schedule" | "draft">(initial ? (initial.publishAt ? "schedule" : "draft") : "now");
+  const [at, setAt] = useState(() =>
+    localDateTimeValue(initial?.publishAt ? new Date(initial.publishAt) : new Date(Date.now() + 60 * 60_000)),
+  );
+  const [uploads, setUploads] = useState<Upload[]>(() =>
+    (initial?.media ?? []).map(({ name, ...media }) => ({ key: media.path, name, state: "done" as const, media, saved: true })),
+  );
   const [error, setError] = useState<{ message: string; issues?: string[] } | null>(null);
   const [pending, start] = useTransition();
 
@@ -136,13 +156,14 @@ export function Composer({ workspaceId, accounts }: { workspaceId: string; accou
 
   async function removeUpload(upload: Upload) {
     setUploads((u) => u.filter((x) => x.key !== upload.key));
-    if (upload.media) await createClient().storage.from("post-media").remove([upload.media.path]);
+    if (upload.media && !upload.saved) await createClient().storage.from("post-media").remove([upload.media.path]);
   }
 
   function submit() {
     setError(null);
     start(async () => {
-      const result = await createPost({
+      const save = initial ? updatePost.bind(null, initial.postId) : createPost;
+      const result = await save({
         caption,
         title: title || undefined,
         visibility,
@@ -304,7 +325,7 @@ export function Composer({ workspaceId, accounts }: { workspaceId: string; accou
         </fieldset>
 
         <button type="submit" disabled={blocked} className={`${ui.primary} w-full`}>
-          {pending ? "Saving…" : mode === "now" ? "Post now" : mode === "schedule" ? "Schedule post" : "Save draft"}
+          {pending ? "Saving…" : mode === "now" ? "Post now" : mode === "schedule" ? (initial ? "Save and schedule" : "Schedule post") : "Save draft"}
         </button>
       </aside>
     </form>
