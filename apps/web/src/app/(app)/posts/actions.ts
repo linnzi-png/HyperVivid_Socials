@@ -39,6 +39,8 @@ const postInput = z.object({
 });
 
 export type PostInput = z.infer<typeof postInput>;
+const CAMPAIGN_GONE = "That campaign no longer exists. Pick another one, or none.";
+
 export type PostResult = { ok: true; postId: string } | { ok: false; error: string; issues?: string[] };
 
 function runWorkerSoon() {
@@ -143,7 +145,7 @@ export async function createPost(raw: PostInput): Promise<PostResult> {
     .single();
   if (postError || !post) {
     // The database refuses a campaign from another workspace or one that was just deleted.
-    if (postError?.code === "23503") return { ok: false, error: "That campaign no longer exists. Pick another one, or none." };
+    if (postError?.code === "23503") return { ok: false, error: CAMPAIGN_GONE };
     return { ok: false, error: "Couldn't save the post. Try again." };
   }
 
@@ -199,10 +201,10 @@ export async function updatePost(postId: string, loadedAt: string, raw: PostInpu
   if (!checked.ok) return checked;
   const { input, format, publishAt } = checked;
 
-  // The campaign is the one thing about a post that can change after it has gone
-  // out, so it is saved on its own, and only if the post is still as the editor
-  // loaded it. The post's new last-changed time then carries into the main save.
-  let expected = loadedAt;
+  // A campaign change is saved after the main save, never before it: a refused
+  // save must leave the post exactly as it was. So the campaign is checked first
+  // (it may have been deleted since the editor loaded) and moved last.
+  let moveCampaign = false;
   if (input.campaignId !== undefined) {
     const { data: current, error: readError } = await supabase
       .from("posts")
@@ -212,18 +214,16 @@ export async function updatePost(postId: string, loadedAt: string, raw: PostInpu
       .maybeSingle();
     if (readError) return { ok: false, error: editError(readError) };
     if (!current) return { ok: false, error: editError({ message: "post_not_found" }) };
-    if (current.campaign_id !== input.campaignId) {
-      const { data: moved, error: moveError } = await supabase
-        .from("posts")
-        .update({ campaign_id: input.campaignId })
+    moveCampaign = current.campaign_id !== input.campaignId;
+    if (moveCampaign && input.campaignId) {
+      const { data: campaign, error: campaignError } = await supabase
+        .from("campaigns")
+        .select("id")
         .eq("workspace_id", workspace.id)
-        .eq("id", postId)
-        .eq("updated_at", loadedAt)
-        .select("updated_at");
-      if (moveError?.code === "23503") return { ok: false, error: "That campaign no longer exists. Pick another one, or none." };
-      if (moveError) return { ok: false, error: editError(moveError) };
-      if (!moved?.length) return { ok: false, error: editError({ message: "post_changed" }) };
-      expected = moved[0]!.updated_at as string;
+        .eq("id", input.campaignId)
+        .maybeSingle();
+      if (campaignError) return { ok: false, error: editError(campaignError) };
+      if (!campaign) return { ok: false, error: CAMPAIGN_GONE };
     }
   }
 
@@ -232,7 +232,7 @@ export async function updatePost(postId: string, loadedAt: string, raw: PostInpu
   // schedule together. A refused or failed save leaves the post exactly as it was.
   const { data: removed, error } = await supabase.rpc("save_post_edit", {
     p_post_id: postId,
-    p_expected_updated_at: expected,
+    p_expected_updated_at: loadedAt,
     p_caption: input.caption,
     p_title: input.title || null,
     p_format: format,
@@ -256,7 +256,22 @@ export async function updatePost(postId: string, loadedAt: string, raw: PostInpu
   const dropped = (removed ?? []) as string[];
   if (dropped.length) await supabase.storage.from("post-media").remove(dropped);
   if (publishAt && input.when.mode === "now") runWorkerSoon();
+
+  let campaignFailed = false;
+  if (moveCampaign) {
+    const { error: moveError } = await supabase
+      .from("posts")
+      .update({ campaign_id: input.campaignId })
+      .eq("workspace_id", workspace.id)
+      .eq("id", postId);
+    if (moveError) {
+      console.error("Moving the post to its campaign failed", moveError);
+      campaignFailed = true;
+    }
+  }
   refresh();
+  // Everything else is saved by now, so the message says exactly what is left to do.
+  if (campaignFailed) return { ok: false, error: "Your changes were saved, but the campaign could not be changed. Reopen the post and pick the campaign again." };
   return { ok: true, postId };
 }
 

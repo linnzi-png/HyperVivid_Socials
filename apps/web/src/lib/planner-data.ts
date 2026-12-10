@@ -119,6 +119,9 @@ export async function getIdea(workspaceId: string, ideaId: string): Promise<Idea
 
 /** How far back the planner looks: enough for half a year of weekly streaks. */
 const HISTORY_DAYS = 27 * 7;
+const PAGE = 1000;
+/** A ceiling on one page load; newest posts are read first, so anything cut is the oldest. */
+const MAX_PAGES = 10;
 
 /**
  * The posts the planner draws: everything planned or sent since `HISTORY_DAYS`
@@ -127,17 +130,26 @@ const HISTORY_DAYS = 27 * 7;
 export async function listPlannerPosts(workspaceId: string, { campaignId }: { campaignId?: string } = {}): Promise<PlannerPost[]> {
   const supabase = await createClient();
   const since = new Date(Date.now() - HISTORY_DAYS * 86_400_000).toISOString();
-  let query = supabase
-    .from("posts")
-    .select("id, caption, title, status, publish_at, campaign_id, post_targets (status, published_at)")
-    .eq("workspace_id", workspaceId)
-    .or(`publish_at.gte.${since},publish_at.is.null`)
-    .order("publish_at", { ascending: true, nullsFirst: false })
-    .limit(1000);
-  if (campaignId) query = query.eq("campaign_id", campaignId);
-  const { data, error } = await query;
-  if (error) throw new Error(`Could not load your plan: ${error.message}`);
-  return (data ?? []).map((p) => {
+  // Read page by page: one request returns at most PAGE rows, and a cut-off
+  // list would silently drop the newest posts from the calendar and the streak.
+  const data = [];
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    let query = supabase
+      .from("posts")
+      .select("id, caption, title, status, publish_at, campaign_id, post_targets (status, published_at)")
+      .eq("workspace_id", workspaceId)
+      .or(`publish_at.gte.${since},publish_at.is.null`)
+      .order("publish_at", { ascending: false, nullsFirst: true })
+      .order("id", { ascending: true })
+      .range(page * PAGE, (page + 1) * PAGE - 1);
+    if (campaignId) query = query.eq("campaign_id", campaignId);
+    const { data: rows, error } = await query;
+    if (error) throw new Error(`Could not load your plan: ${error.message}`);
+    data.push(...(rows ?? []));
+    if ((rows ?? []).length < PAGE) break;
+  }
+  data.reverse();
+  return data.map((p) => {
     const targets = (p.post_targets ?? []) as { status: TargetStatus; published_at: string | null }[];
     const published = targets.flatMap((t) => (t.published_at ? [t.published_at] : [])).sort();
     const text = (p.title || p.caption || "").trim();
