@@ -1,6 +1,8 @@
 import "server-only";
 import { NETWORK_LABELS, SOCIAL_NETWORKS, type SocialNetwork } from "@hypervivid/core";
 import {
+  createFacebookAdapter,
+  createInstagramAdapter,
   createLinkedInAdapter,
   createTikTokAdapter,
   createYouTubeAdapter,
@@ -31,8 +33,17 @@ const SETUP: Record<SocialNetwork, NetworkSetup> = {
     idEnv: "GOOGLE_CLIENT_ID",
     secretEnv: "GOOGLE_CLIENT_SECRET",
   },
-  instagram: { idEnv: "META_APP_ID", secretEnv: "META_APP_SECRET" },
-  facebook: { idEnv: "META_APP_ID", secretEnv: "META_APP_SECRET" },
+  // One Meta app, two logins: Instagram Login has its own app id and secret.
+  instagram: {
+    build: (clientId, clientSecret) => createInstagramAdapter({ clientId, clientSecret }),
+    idEnv: "INSTAGRAM_APP_ID",
+    secretEnv: "INSTAGRAM_APP_SECRET",
+  },
+  facebook: {
+    build: (clientId, clientSecret) => createFacebookAdapter({ clientId, clientSecret }),
+    idEnv: "META_APP_ID",
+    secretEnv: "META_APP_SECRET",
+  },
   linkedin: {
     build: (clientId, clientSecret) => createLinkedInAdapter({ clientId, clientSecret }),
     idEnv: "LINKEDIN_CLIENT_ID",

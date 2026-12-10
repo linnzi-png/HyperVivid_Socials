@@ -36,9 +36,9 @@ export interface ConnectionView {
 }
 
 /** Posts in the workspace, newest scheduled time first. RLS limits this to the caller's workspaces. */
-export async function listPosts(workspaceId: string, limit = 50): Promise<PostView[]> {
+export async function listPosts(workspaceId: string, limit = 50, { campaignId }: { campaignId?: string } = {}): Promise<PostView[]> {
   const supabase = await createClient();
-  const { data, error } = await supabase
+  let query = supabase
     .from("posts")
     .select(
       "id, caption, title, status, publish_at, created_at, post_media (id), post_targets (id, network, status, last_error, remote_url, published_at, next_check_at, social_connections (display_name))",
@@ -47,6 +47,8 @@ export async function listPosts(workspaceId: string, limit = 50): Promise<PostVi
     .order("publish_at", { ascending: false, nullsFirst: true })
     .order("created_at", { ascending: false })
     .limit(limit);
+  if (campaignId) query = query.eq("campaign_id", campaignId);
+  const { data, error } = await query;
   if (error) throw new Error(`Could not load posts: ${error.message}`);
   return (data ?? []).map((p) => ({
     id: p.id,
@@ -109,6 +111,7 @@ export interface EditablePost {
   visibility: "public" | "private";
   status: "draft" | "scheduled" | "cancelled";
   publishAt: string | null;
+  campaignId: string | null;
   /** When the post last changed, exactly as the database gave it. Sent back on save to detect a newer change. */
   updatedAt: string;
   connectionIds: string[];
@@ -130,7 +133,7 @@ export async function getPostForEdit(workspaceId: string, postId: string): Promi
   const { data, error } = await supabase
     .from("posts")
     .select(
-      "id, caption, title, visibility, status, publish_at, updated_at, post_targets (connection_id, status), post_media (storage_path, kind, mime_type, size_bytes, position, width, height, duration_seconds)",
+      "id, caption, title, visibility, status, publish_at, updated_at, campaign_id, post_targets (connection_id, status), post_media (storage_path, kind, mime_type, size_bytes, position, width, height, duration_seconds)",
     )
     .eq("workspace_id", workspaceId)
     .eq("id", postId)
@@ -148,6 +151,7 @@ export async function getPostForEdit(workspaceId: string, postId: string): Promi
     visibility: data.visibility === "public" ? "public" : "private",
     status: data.status,
     publishAt: data.publish_at,
+    campaignId: data.campaign_id,
     updatedAt: data.updated_at,
     connectionIds: targets.flatMap((t) => (t.connection_id ? [t.connection_id] : [])),
     targetStatuses: targets.map((t) => t.status),

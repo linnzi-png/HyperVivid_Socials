@@ -7,7 +7,9 @@ import { ui } from "@/components/app/ui";
 import { requireWorkspace } from "@/lib/auth";
 import { availability } from "@/lib/networks";
 import { isEditable } from "@/lib/post-edit";
+import { listCampaigns } from "@/lib/planner-data";
 import { getPostForEdit, listConnections } from "@/lib/posts";
+import { aiWritingEnabled } from "@/lib/ai/claude";
 import { Composer } from "../../../compose/composer";
 
 export const metadata: Metadata = { title: "Edit post" };
@@ -16,7 +18,11 @@ async function Loaded({ params }: PageProps<"/posts/[id]/edit">) {
   const { id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
   const { workspace } = await requireWorkspace();
-  const [post, connections] = await Promise.all([getPostForEdit(workspace.id, id), listConnections(workspace.id)]);
+  const [post, connections, allCampaigns] = await Promise.all([
+    getPostForEdit(workspace.id, id),
+    listConnections(workspace.id),
+    listCampaigns(workspace.id, { includeArchived: true }),
+  ]);
   if (!post) notFound();
 
   if (!isEditable(post.status, post.targetStatuses)) {
@@ -30,8 +36,12 @@ async function Loaded({ params }: PageProps<"/posts/[id]/edit">) {
 
   // Accounts that need reconnecting stay listed when the post already uses them, so saving doesn't silently drop them.
   const accounts = connections.filter((c) => c.status === "active" || post.connectionIds.includes(c.id));
+  // An archived campaign stays in the list while this post is in it, so saving doesn't quietly take the post out.
+  const campaigns = allCampaigns.filter((c) => !c.archived || c.id === post.campaignId);
   return (
     <Composer
+      aiEnabled={aiWritingEnabled()}
+      campaigns={campaigns.map((c) => ({ id: c.id, name: c.archived ? `${c.name} (archived)` : c.name }))}
       workspaceId={workspace.id}
       accounts={accounts.map((c) => ({ id: c.id, network: c.network, name: c.displayName, ready: availability(c.network) === "ready" }))}
       initial={{
@@ -42,6 +52,7 @@ async function Loaded({ params }: PageProps<"/posts/[id]/edit">) {
         visibility: post.visibility,
         connectionIds: post.connectionIds,
         publishAt: post.status === "scheduled" ? post.publishAt : null,
+        campaignId: post.campaignId,
         media: post.media.map((m, i) => ({ ...m, name: `${m.kind === "video" ? "Video" : "Image"} ${i + 1}` })),
       }}
     />

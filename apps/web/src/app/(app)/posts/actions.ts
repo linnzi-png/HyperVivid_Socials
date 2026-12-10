@@ -27,6 +27,10 @@ const postInput = z.object({
   visibility: z.enum(["public", "private"]),
   connectionIds: z.array(z.uuid()).max(20),
   media: z.array(mediaInput).max(20),
+  /** The campaign the post belongs to, or null for none. */
+  campaignId: z.uuid().nullable().optional(),
+  /** The saved idea this post was written from. It is marked as used once the post is saved. */
+  ideaId: z.uuid().optional(),
   when: z.discriminatedUnion("mode", [
     z.object({ mode: z.literal("draft") }),
     z.object({ mode: z.literal("now") }),
@@ -35,6 +39,8 @@ const postInput = z.object({
 });
 
 export type PostInput = z.infer<typeof postInput>;
+const CAMPAIGN_GONE = "That campaign no longer exists. Pick another one, or none.";
+
 export type PostResult = { ok: true; postId: string } | { ok: false; error: string; issues?: string[] };
 
 function runWorkerSoon() {
@@ -133,10 +139,15 @@ export async function createPost(raw: PostInput): Promise<PostResult> {
       title: input.title || null,
       format,
       visibility: input.visibility,
+      campaign_id: input.campaignId ?? null,
     })
     .select("id")
     .single();
-  if (postError || !post) return { ok: false, error: "Couldn't save the post. Try again." };
+  if (postError || !post) {
+    // The database refuses a campaign from another workspace or one that was just deleted.
+    if (postError?.code === "23503") return { ok: false, error: CAMPAIGN_GONE };
+    return { ok: false, error: "Couldn't save the post. Try again." };
+  }
 
   const undo = async (message: string): Promise<PostResult> => {
     await supabase.from("posts").delete().eq("id", post.id);
@@ -161,6 +172,15 @@ export async function createPost(raw: PostInput): Promise<PostResult> {
     if (error) return undo("Couldn't schedule the post. Try again.");
     if (input.when.mode === "now") runWorkerSoon();
   }
+  if (input.ideaId) {
+    // The post is saved either way; an idea that stays open is only a loose end, so it is logged, not surfaced.
+    const { error } = await supabase
+      .from("content_ideas")
+      .update({ status: "used", post_id: post.id })
+      .eq("workspace_id", workspace.id)
+      .eq("id", input.ideaId);
+    if (error) console.error("Marking the idea as used failed", error);
+  }
   refresh();
   return { ok: true, postId: post.id };
 }
@@ -180,6 +200,32 @@ export async function updatePost(postId: string, loadedAt: string, raw: PostInpu
   const checked = await checkPost(raw, workspace.id, supabase);
   if (!checked.ok) return checked;
   const { input, format, publishAt } = checked;
+
+  // A campaign change is saved after the main save, never before it: a refused
+  // save must leave the post exactly as it was. So the campaign is checked first
+  // (it may have been deleted since the editor loaded) and moved last.
+  let moveCampaign = false;
+  if (input.campaignId !== undefined) {
+    const { data: current, error: readError } = await supabase
+      .from("posts")
+      .select("campaign_id")
+      .eq("workspace_id", workspace.id)
+      .eq("id", postId)
+      .maybeSingle();
+    if (readError) return { ok: false, error: editError(readError) };
+    if (!current) return { ok: false, error: editError({ message: "post_not_found" }) };
+    moveCampaign = current.campaign_id !== input.campaignId;
+    if (moveCampaign && input.campaignId) {
+      const { data: campaign, error: campaignError } = await supabase
+        .from("campaigns")
+        .select("id")
+        .eq("workspace_id", workspace.id)
+        .eq("id", input.campaignId)
+        .maybeSingle();
+      if (campaignError) return { ok: false, error: editError(campaignError) };
+      if (!campaign) return { ok: false, error: CAMPAIGN_GONE };
+    }
+  }
 
   // One transaction in the database: it locks the post and its accounts, refuses
   // if anything has started going out, and otherwise saves every change and the
@@ -210,7 +256,22 @@ export async function updatePost(postId: string, loadedAt: string, raw: PostInpu
   const dropped = (removed ?? []) as string[];
   if (dropped.length) await supabase.storage.from("post-media").remove(dropped);
   if (publishAt && input.when.mode === "now") runWorkerSoon();
+
+  let campaignFailed = false;
+  if (moveCampaign) {
+    const { error: moveError } = await supabase
+      .from("posts")
+      .update({ campaign_id: input.campaignId })
+      .eq("workspace_id", workspace.id)
+      .eq("id", postId);
+    if (moveError) {
+      console.error("Moving the post to its campaign failed", moveError);
+      campaignFailed = true;
+    }
+  }
   refresh();
+  // Everything else is saved by now, so the message says exactly what is left to do.
+  if (campaignFailed) return { ok: false, error: "Your changes were saved, but the campaign could not be changed. Reopen the post and pick the campaign again." };
   return { ok: true, postId };
 }
 

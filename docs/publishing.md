@@ -59,6 +59,22 @@ $$);
 
 All of `.env.example` under "Web server only". `SUPABASE_SECRET_KEY`, `TOKEN_ENCRYPTION_KEY` and `CRON_SECRET` are secrets. Keep a copy of `TOKEN_ENCRYPTION_KEY` somewhere safe: without it every stored connection has to be made again.
 
+### Growth Planner
+
+Home is the planner. It shows the week's posting goal with the streak of weeks that met it, a month calendar of scheduled and published posts with the campaigns running on each day, and the next ideas to post.
+
+- **Campaigns** (`/campaigns`) have a name, a goal in the creator's words, a start and end date and a colour. A post or an idea can belong to one. Archiving hides a campaign from the calendar and pickers; deleting it keeps its posts and ideas, without a campaign.
+- **Ideas** (`/ideas`) are one-line notes, optionally in a campaign. "Turn into a post" opens the composer with the idea as the caption and marks the idea as used once the post is saved.
+- **Weekly goal** is `workspaces.weekly_post_goal` (default 3, owner can change it). A post counts for the week its first account finished publishing.
+
+Dates on the planner are in the creator's own time zone and weeks start on Monday, so the goal and calendar are worked out in the browser (`apps/web/src/lib/planner.ts`). The database keeps a post or idea from pointing at another workspace's campaign: the foreign keys include `workspace_id`.
+
+### AI writing
+
+"Write with AI" under the caption box asks Claude for three caption options, shaped for the networks picked and short enough for all of them. It shows only when `ANTHROPIC_API_KEY` is set (a secret). The creator's description and draft go to the Anthropic API; nothing else about the post or the account does.
+
+Each workspace gets 40 requests a day (UTC), counted in `public.ai_usage` by `public.record_ai_request` before the request goes out. Change `AI_DAILY_LIMIT` in `apps/web/src/lib/ai/captions.ts` to move the limit. One request costs well under a cent.
+
 ### Developer apps
 
 | Network | Env vars | Redirect URI to register |
@@ -66,9 +82,21 @@ All of `.env.example` under "Web server only". `SUPABASE_SECRET_KEY`, `TOKEN_ENC
 | TikTok | `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET` | `https://amplivid.com/api/connect/tiktok/callback` |
 | YouTube | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | `https://amplivid.com/api/connect/youtube/callback` |
 | LinkedIn | `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET` | `https://amplivid.com/api/connect/linkedin/callback` |
-| Instagram, Facebook | not built yet | |
+| Instagram | `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET` | `https://amplivid.com/api/connect/instagram/callback` |
+| Facebook | `META_APP_ID`, `META_APP_SECRET` | `https://amplivid.com/api/connect/facebook/callback` |
+
+Instagram and Facebook come from one Meta app with two logins. `META_APP_ID` and `META_APP_SECRET` are the app's own id and secret (App settings, Basic). `INSTAGRAM_APP_ID` and `INSTAGRAM_APP_SECRET` are the separate pair shown under Instagram, "API setup with Instagram login".
 
 Add the `http://localhost:3000/...` versions too for local testing where the console allows it. A network shows "Connect" only when both of its values are set; otherwise `/accounts` says it is waiting on developer app approval.
+
+### Instagram and Facebook
+
+- **Instagram** connects a professional (business or creator) account through Instagram Login and posts photos (JPEG), image carousels of 2 to 10, Reels and stories. Instagram fetches the file from our signed storage link, so a link has to outlive Instagram's processing (links last an hour). A Reel shows as processing until Instagram finishes with it, then the worker publishes it on its next run.
+- **Facebook** connects the Pages a person manages (one login, every Page they can create content on) and posts text, links, photos, multi-photo posts and videos to a Page. A short video goes up as a normal Page video for now; Reels are not built.
+- Both use a 60-day access token and no refresh token. The worker renews it from about day 10 on, whenever the account next posts (`refreshMarginMs` on the adapter). An account that does not post for 60 days has to be reconnected.
+- Neither has a revoke call we can use: Instagram documents none, and Facebook's would also cut off a person's other connected Pages. Disconnecting deletes our copy of the token; the person removes Amplivid in the network's own settings.
+- Requested permissions: `instagram_business_basic`, `instagram_business_content_publish`; `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`. The insights permissions named in the privacy policy are not requested until stats are built.
+- Until Meta approves the app (App Review, with business verification), only people with a role on the Meta app can connect.
 
 ## What is verified
 

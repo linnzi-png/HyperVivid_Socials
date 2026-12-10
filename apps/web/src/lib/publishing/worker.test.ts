@@ -115,6 +115,30 @@ describe("publish worker", () => {
     expect(vi.mocked(adapter.publish).mock.calls[0]![0].tokens.accessToken).toBe("fresh");
   });
 
+  it("refreshes days ahead for a network that asks for it, and still posts if that early refresh fails", async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const tenDaysOld = job({ tokens: { accessToken: "old", refreshToken: "old", scopes: [], expiresAt: new Date(NOW.getTime() + 40 * DAY) } });
+    const published = async (): Promise<PublishResult> => ({ status: "published", remotePostId: "1", publishedAt: NOW });
+
+    const store = fakeStore([target()], tenDaysOld);
+    const adapter = fakeAdapter("linkedin", published, { refreshMarginMs: 50 * DAY });
+    await run(store, adapter);
+    expect(store.saved[0]?.accessToken).toBe("fresh");
+    expect(vi.mocked(adapter.publish).mock.calls[0]![0].tokens.accessToken).toBe("fresh");
+
+    const failing = fakeStore([target()], tenDaysOld);
+    const refusing = fakeAdapter("linkedin", published, {
+      refreshMarginMs: 50 * DAY,
+      refreshTokens: vi.fn(async () => {
+        throw new PublisherError({ network: "linkedin", code: "auth_expired", message: "Too young to refresh." });
+      }),
+    });
+    await run(failing, refusing);
+    expect(failing.reconnect).toEqual([]);
+    expect(vi.mocked(refusing.publish).mock.calls[0]![0].tokens.accessToken).toBe("old");
+    expect(failing.updates[0]![1]).toMatchObject({ status: "published" });
+  });
+
   it("asks for a reconnect when the network rejects the tokens", async () => {
     const store = fakeStore([target()], job());
     const adapter = fakeAdapter("linkedin", async () => {
