@@ -162,16 +162,23 @@ async function prepare(
 
   let tokens = job.tokens;
   const expiresAt = tokens.expiresAt?.getTime();
-  if (expiresAt !== undefined && expiresAt - REFRESH_MARGIN_MS <= now().getTime()) {
+  const margin = Math.max(adapter.refreshMarginMs ?? 0, REFRESH_MARGIN_MS);
+  if (expiresAt !== undefined && expiresAt - margin <= now().getTime()) {
+    // An early refresh (a network that wants its token renewed days ahead) is
+    // a courtesy: while the token still works, a failed refresh must not stop the post.
+    const stillValid = expiresAt - REFRESH_MARGIN_MS > now().getTime();
     if (!tokens.refreshToken) {
-      await deps.store.markNeedsReconnect(job.account.connectionId);
-      return failed("auth_expired", "The connection to this account expired. Reconnect it and reschedule the post.");
-    }
-    try {
-      tokens = await adapter.refreshTokens(tokens);
-      await deps.store.saveTokens(job.account.connectionId, tokens);
-    } catch (error) {
-      return fromError(deps, job, target, error, now);
+      if (!stillValid) {
+        await deps.store.markNeedsReconnect(job.account.connectionId);
+        return failed("auth_expired", "The connection to this account expired. Reconnect it and reschedule the post.");
+      }
+    } else {
+      try {
+        tokens = await adapter.refreshTokens(tokens);
+        await deps.store.saveTokens(job.account.connectionId, tokens);
+      } catch (error) {
+        if (!stillValid) return fromError(deps, job, target, error, now);
+      }
     }
   }
   return { adapter, job, tokens };

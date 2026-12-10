@@ -169,6 +169,12 @@ export interface PublisherAdapter {
   readonly capabilities: NetworkCapabilities;
   /** OAuth scopes this adapter asks for. Kept in one place so app review and code agree. */
   readonly scopes: readonly string[];
+  /**
+   * How long before the access token expires the worker should start refreshing
+   * it. Set by networks whose long-lived token can only be renewed while it is
+   * still valid (Instagram, Facebook); the default is a couple of minutes.
+   */
+  readonly refreshMarginMs?: number;
 
   // Connecting an account
   getAuthorizationUrl(request: AuthorizationRequest): URL;

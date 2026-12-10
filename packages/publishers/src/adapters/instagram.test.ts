@@ -1,0 +1,253 @@
+import { describe, expect, it } from "vitest";
+import { PublisherError, type AdapterContext, type MediaAsset, type PublishRequest } from "../index";
+import { createInstagramAdapter } from "./instagram";
+import { FIXED_NOW, fakeFetch, json, type FakeFetch } from "./fake-fetch.test-util";
+
+const GRAPH = "https://graph.instagram.com/v25.0";
+const USER = "17841400000000001";
+const context: AdapterContext = { tokens: { accessToken: "IGQ.tok", scopes: [] } };
+const jpeg: MediaAsset = { id: "m1", kind: "image", mimeType: "image/jpeg", sizeBytes: 500_000, url: "https://storage.test/signed/a.jpg", width: 1080, height: 1350 };
+const reel: MediaAsset = { id: "m2", kind: "video", mimeType: "video/mp4", sizeBytes: 9_000_000, url: "https://storage.test/signed/v.mp4", durationSeconds: 20 };
+
+function adapter(f: FakeFetch) {
+  return createInstagramAdapter({ clientId: "igid", clientSecret: "igsec", fetch: f.fetch, now: () => FIXED_NOW });
+}
+
+function request(overrides: Partial<PublishRequest> = {}): PublishRequest {
+  return {
+    account: { network: "instagram", kind: "business", remoteId: USER, displayName: "Studio" },
+    format: "image",
+    caption: "Launch day #amplivid",
+    media: [jpeg],
+    visibility: "public",
+    idempotencyKey: "k",
+    ...overrides,
+  };
+}
+
+async function rejection(promise: Promise<unknown>): Promise<PublisherError> {
+  try {
+    await promise;
+  } catch (error) {
+    expect(error).toBeInstanceOf(PublisherError);
+    return error as PublisherError;
+  }
+  throw new Error("expected a rejection");
+}
+
+const graphFailure = (code: number, message: string, extra: Record<string, unknown> = {}, status = 400) =>
+  json({ error: { message, type: "OAuthException", code, fbtrace_id: "t", ...extra } }, { status });
+
+describe("Instagram auth", () => {
+  it("builds the authorization URL with comma-separated scopes", () => {
+    const url = adapter(fakeFetch()).getAuthorizationUrl({ redirectUri: "https://app.test/cb", state: "s1" });
+    expect(url.origin + url.pathname).toBe("https://www.instagram.com/oauth/authorize");
+    expect(url.searchParams.get("scope")).toBe("instagram_business_basic,instagram_business_content_publish");
+    expect(url.searchParams.get("client_id")).toBe("igid");
+    expect(url.searchParams.get("response_type")).toBe("code");
+    expect(url.searchParams.get("state")).toBe("s1");
+  });
+
+  it("exchanges the code, then swaps the 1-hour token for a 60-day one", async () => {
+    const f = fakeFetch()
+      .on("POST", "https://api.instagram.com/oauth/access_token", () =>
+        json({ data: [{ access_token: "short", user_id: USER, permissions: "instagram_business_basic,instagram_business_content_publish" }] }),
+      )
+      .on("GET", "https://graph.instagram.com/access_token", () => json({ access_token: "long", token_type: "bearer", expires_in: 5184000 }));
+    const tokens = await adapter(f).exchangeCode({ code: "abc#_", redirectUri: "https://app.test/cb" });
+    const expiresAt = new Date(FIXED_NOW.getTime() + 5184000_000);
+    expect(tokens).toEqual({
+      accessToken: "long",
+      refreshToken: "long",
+      expiresAt,
+      refreshExpiresAt: expiresAt,
+      scopes: ["instagram_business_basic", "instagram_business_content_publish"],
+    });
+    expect(f.calls[0]?.form.get("code")).toBe("abc");
+    expect(f.calls[0]?.form.get("client_secret")).toBe("igsec");
+    expect(f.calls[1]?.url.searchParams.get("grant_type")).toBe("ig_exchange_token");
+    expect(f.calls[1]?.url.searchParams.get("access_token")).toBe("short");
+  });
+
+  it("refuses a connection that did not grant publishing", async () => {
+    const f = fakeFetch().on("POST", "https://api.instagram.com/oauth/access_token", () =>
+      json({ access_token: "short", user_id: USER, permissions: "instagram_business_basic" }),
+    );
+    const error = await rejection(adapter(f).exchangeCode({ code: "abc", redirectUri: "https://app.test/cb" }));
+    expect(error.code).toBe("permission_missing");
+    expect(f.calls).toHaveLength(1);
+  });
+
+  it("refreshes the long-lived token with itself", async () => {
+    const f = fakeFetch().on("GET", "https://graph.instagram.com/refresh_access_token", () =>
+      json({ access_token: "newer", token_type: "bearer", expires_in: 5184000 }),
+    );
+    const tokens = await adapter(f).refreshTokens({ accessToken: "long", refreshToken: "long", scopes: ["instagram_business_basic"] });
+    expect(tokens.accessToken).toBe("newer");
+    expect(tokens.refreshToken).toBe("newer");
+    expect(tokens.scopes).toEqual(["instagram_business_basic"]);
+    expect(f.calls[0]?.url.searchParams.get("grant_type")).toBe("ig_refresh_token");
+    expect(f.calls[0]?.url.searchParams.get("access_token")).toBe("long");
+  });
+
+  it("asks for a reconnect when the token can no longer be refreshed", async () => {
+    const f = fakeFetch().on("GET", "https://graph.instagram.com/refresh_access_token", () => graphFailure(190, "Session has expired"));
+    expect((await rejection(adapter(f).refreshTokens({ accessToken: "old", refreshToken: "old", scopes: [] }))).code).toBe("auth_expired");
+  });
+
+  it("lists the professional account by its user_id", async () => {
+    const f = fakeFetch().on("GET", `${GRAPH}/me`, () =>
+      json({ user_id: USER, id: "999", username: "studio", name: "Studio", account_type: "Business", profile_picture_url: "https://cdn.test/p.jpg" }),
+    );
+    expect(await adapter(f).listAccounts(context)).toEqual([
+      { network: "instagram", kind: "business", remoteId: USER, displayName: "Studio", handle: "studio", avatarUrl: "https://cdn.test/p.jpg" },
+    ]);
+    expect(f.calls[0]?.url.searchParams.get("fields")).toContain("user_id");
+  });
+
+  it("has no revoke call", () => {
+    expect(adapter(fakeFetch()).revoke).toBeUndefined();
+  });
+});
+
+describe("Instagram publish", () => {
+  it("posts a photo: container, status check, publish, permalink", async () => {
+    const f = fakeFetch()
+      .on("POST", `${GRAPH}/${USER}/media_publish`, () => json({ id: "18000000000000002" }))
+      .on("POST", `${GRAPH}/${USER}/media`, () => json({ id: "17900000000000001" }))
+      .on("GET", `${GRAPH}/17900000000000001`, () => json({ status_code: "FINISHED", id: "17900000000000001" }))
+      .on("GET", `${GRAPH}/18000000000000002`, () => json({ permalink: "https://www.instagram.com/p/abc/", id: "18000000000000002" }));
+    const result = await adapter(f).publish(context, request({ media: [{ ...jpeg, altText: "A desk" }] }));
+    expect(result).toEqual({ status: "published", remotePostId: "18000000000000002", url: "https://www.instagram.com/p/abc/", publishedAt: FIXED_NOW });
+
+    const create = f.callsTo("POST", `${GRAPH}/${USER}/media`)[0];
+    expect(create?.form.get("image_url")).toBe(jpeg.url);
+    expect(create?.form.get("caption")).toBe("Launch day #amplivid");
+    expect(create?.form.get("alt_text")).toBe("A desk");
+    expect(create?.form.get("access_token")).toBe("IGQ.tok");
+    expect(create?.url.search).toBe("");
+    expect(f.callsTo("POST", `${GRAPH}/${USER}/media_publish`)[0]?.form.get("creation_id")).toBe("17900000000000001");
+  });
+
+  it("posts a Reel in two steps: processing first, published once Instagram has finished", async () => {
+    let status = "IN_PROGRESS";
+    const f = fakeFetch()
+      .on("POST", `${GRAPH}/${USER}/media_publish`, () => json({ id: "18000000000000009" }))
+      .on("POST", `${GRAPH}/${USER}/media`, () => json({ id: "17900000000000005" }))
+      .on("GET", `${GRAPH}/17900000000000005`, () => json({ status_code: status }))
+      .on("GET", `${GRAPH}/18000000000000009`, () => json({ error: { message: "nope", code: 100 } }, { status: 400 }));
+    const a = adapter(f);
+
+    const started = await a.publish(context, request({ format: "short_video", media: [reel] }));
+    expect(started).toEqual({ status: "processing", remotePublishId: `${USER}:17900000000000005`, checkAfterMs: 15_000 });
+    const create = f.calls[0];
+    expect(create?.form.get("media_type")).toBe("REELS");
+    expect(create?.form.get("video_url")).toBe(reel.url);
+    expect(create?.form.get("share_to_feed")).toBe("true");
+
+    expect(await a.getPublishStatus(context, `${USER}:17900000000000005`)).toMatchObject({ status: "processing" });
+    expect(f.callsTo("POST", `${GRAPH}/${USER}/media_publish`)).toHaveLength(0);
+
+    status = "FINISHED";
+    // The permalink lookup fails here; the post is still reported as live.
+    expect(await a.getPublishStatus(context, `${USER}:17900000000000005`)).toEqual({
+      status: "published",
+      remotePostId: "18000000000000009",
+      publishedAt: FIXED_NOW,
+    });
+  });
+
+  it("posts a carousel: one container per image, then the parent", async () => {
+    let next = 1;
+    const f = fakeFetch()
+      .on("POST", `${GRAPH}/${USER}/media_publish`, () => json({ id: "18000000000000003" }))
+      .on("POST", `${GRAPH}/${USER}/media`, () => json({ id: `1790000000000000${next++}` }))
+      .on("GET", `${GRAPH}/17900000000000003`, () => json({ status_code: "FINISHED" }))
+      .on("GET", `${GRAPH}/18000000000000003`, () => json({ permalink: "https://www.instagram.com/p/car/" }));
+    const result = await adapter(f).publish(context, request({ format: "carousel", media: [jpeg, { ...jpeg, id: "m3", url: "https://storage.test/signed/b.jpg" }] }));
+    expect(result).toMatchObject({ status: "published", remotePostId: "18000000000000003" });
+    const creates = f.callsTo("POST", `${GRAPH}/${USER}/media`).filter((c) => !c.url.pathname.endsWith("media_publish"));
+    expect(creates).toHaveLength(3);
+    expect(creates[0]?.form.get("is_carousel_item")).toBe("true");
+    expect(creates[0]?.form.get("caption")).toBeNull();
+    expect(creates[2]?.form.get("media_type")).toBe("CAROUSEL");
+    expect(creates[2]?.form.get("children")).toBe("17900000000000001,17900000000000002");
+    expect(creates[2]?.form.get("caption")).toBe("Launch day #amplivid");
+  });
+
+  it("reports rejected media when the container ends in ERROR, and never publishes", async () => {
+    const f = fakeFetch().on("GET", `${GRAPH}/17900000000000005`, () => json({ status_code: "ERROR", status: "Error: 2207026" }));
+    const error = await rejection(adapter(f).getPublishStatus(context, `${USER}:17900000000000005`));
+    expect(error.code).toBe("media_rejected");
+    expect(error.message).toContain("2207026");
+    expect(f.calls).toHaveLength(1);
+  });
+
+  it("treats a container that is already PUBLISHED as live instead of publishing twice", async () => {
+    const f = fakeFetch().on("GET", `${GRAPH}/17900000000000005`, () => json({ status_code: "PUBLISHED" }));
+    expect(await adapter(f).getPublishStatus(context, `${USER}:17900000000000005`)).toMatchObject({ status: "published", remotePostId: "17900000000000005" });
+    expect(f.callsTo("POST", GRAPH)).toHaveLength(0);
+  });
+
+  it("does not retry when the publish call gets no clear answer", async () => {
+    const f = fakeFetch()
+      .on("GET", `${GRAPH}/17900000000000005`, () => json({ status_code: "FINISHED" }))
+      .on("POST", `${GRAPH}/${USER}/media_publish`, () => new Response("bad gateway", { status: 502 }));
+    const error = await rejection(adapter(f).getPublishStatus(context, `${USER}:17900000000000005`));
+    expect(error.code).toBe("outcome_unknown");
+    expect(error.retryable).toBe(false);
+  });
+
+  it("maps Graph errors: expired token, daily limit, bad media", async () => {
+    const attempt = async (response: () => Response) => {
+      const f = fakeFetch().on("POST", `${GRAPH}/${USER}/media`, response);
+      return rejection(adapter(f).publish(context, request()));
+    };
+    expect((await attempt(() => graphFailure(190, "Error validating access token"))).code).toBe("auth_expired");
+    const limit = await attempt(() => graphFailure(9, "Application request limit reached", { error_subcode: 2207042 }));
+    expect(limit.code).toBe("rate_limited");
+    expect(limit.remoteCode).toBe("9/2207042");
+    const media = await attempt(() => graphFailure(36000, "The image is too large", { error_subcode: 2207004, error_user_msg: "The image size is too large." }));
+    expect(media.code).toBe("media_rejected");
+    expect(media.message).toContain("The image size is too large.");
+  });
+
+  it("rejects a publish id it did not make", async () => {
+    const f = fakeFetch();
+    expect((await rejection(adapter(f).getPublishStatus(context, "../me:1"))).code).toBe("unknown");
+    expect(f.calls).toHaveLength(0);
+  });
+});
+
+describe("Instagram validate", () => {
+  const validate = (overrides: Partial<PublishRequest>) => (adapter(fakeFetch()).validate?.(request(overrides)) ?? []).map((i) => i.message);
+
+  it("accepts a JPEG photo, a Reel and a two-image carousel", () => {
+    expect(validate({})).toEqual([]);
+    expect(validate({ format: "short_video", media: [reel] })).toEqual([]);
+    expect(validate({ format: "carousel", media: [jpeg, jpeg] })).toEqual([]);
+  });
+
+  it("wants JPEG images within Instagram's size and shape limits", () => {
+    expect(validate({ media: [{ ...jpeg, mimeType: "image/png" }] })).toEqual(["Instagram accepts JPEG images only."]);
+    expect(validate({ media: [{ ...jpeg, sizeBytes: 9 * 1024 * 1024 }] })).toEqual(["Instagram images can be 8 MB at most."]);
+    expect(validate({ media: [{ ...jpeg, width: 1080, height: 1920 }] })).toHaveLength(1);
+  });
+
+  it("limits Reels by type, size and length", () => {
+    expect(validate({ format: "short_video", media: [{ ...reel, mimeType: "video/webm" }] })).toHaveLength(1);
+    expect(validate({ format: "short_video", media: [{ ...reel, sizeBytes: 301 * 1024 * 1024 }] })).toHaveLength(1);
+    expect(validate({ format: "short_video", media: [{ ...reel, durationSeconds: 2 }] })).toHaveLength(1);
+  });
+
+  it("keeps carousels to two or more images", () => {
+    expect(validate({ format: "carousel", media: [jpeg] })).toHaveLength(1);
+    expect(validate({ format: "carousel", media: [jpeg, reel] })).toHaveLength(1);
+  });
+
+  it("counts hashtags and mentions", () => {
+    expect(validate({ caption: Array.from({ length: 31 }, (_, i) => `#tag${i}`).join(" ") })).toEqual(["Instagram allows 30 hashtags in a caption."]);
+    expect(validate({ caption: Array.from({ length: 21 }, (_, i) => `@user${i}`).join(" ") })).toEqual(["Instagram allows 20 @mentions in a caption."]);
+    expect(validate({ caption: "mail me at hi@amplivid.com" })).toEqual([]);
+  });
+});

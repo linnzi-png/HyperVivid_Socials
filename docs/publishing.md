@@ -82,9 +82,21 @@ Each workspace gets 40 requests a day (UTC), counted in `public.ai_usage` by `pu
 | TikTok | `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET` | `https://amplivid.com/api/connect/tiktok/callback` |
 | YouTube | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | `https://amplivid.com/api/connect/youtube/callback` |
 | LinkedIn | `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET` | `https://amplivid.com/api/connect/linkedin/callback` |
-| Instagram, Facebook | not built yet | |
+| Instagram | `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET` | `https://amplivid.com/api/connect/instagram/callback` |
+| Facebook | `META_APP_ID`, `META_APP_SECRET` | `https://amplivid.com/api/connect/facebook/callback` |
+
+Instagram and Facebook come from one Meta app with two logins. `META_APP_ID` and `META_APP_SECRET` are the app's own id and secret (App settings, Basic). `INSTAGRAM_APP_ID` and `INSTAGRAM_APP_SECRET` are the separate pair shown under Instagram, "API setup with Instagram login".
 
 Add the `http://localhost:3000/...` versions too for local testing where the console allows it. A network shows "Connect" only when both of its values are set; otherwise `/accounts` says it is waiting on developer app approval.
+
+### Instagram and Facebook
+
+- **Instagram** connects a professional (business or creator) account through Instagram Login and posts photos (JPEG), image carousels of 2 to 10, Reels and stories. Instagram fetches the file from our signed storage link, so a link has to outlive Instagram's processing (links last an hour). A Reel shows as processing until Instagram finishes with it, then the worker publishes it on its next run.
+- **Facebook** connects the Pages a person manages (one login, every Page they can create content on) and posts text, links, photos, multi-photo posts and videos to a Page. A short video goes up as a normal Page video for now; Reels are not built.
+- Both use a 60-day access token and no refresh token. The worker renews it from about day 10 on, whenever the account next posts (`refreshMarginMs` on the adapter). An account that does not post for 60 days has to be reconnected.
+- Neither has a revoke call we can use: Instagram documents none, and Facebook's would also cut off a person's other connected Pages. Disconnecting deletes our copy of the token; the person removes Amplivid in the network's own settings.
+- Requested permissions: `instagram_business_basic`, `instagram_business_content_publish`; `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`. The insights permissions named in the privacy policy are not requested until stats are built.
+- Until Meta approves the app (App Review, with business verification), only people with a role on the Meta app can connect.
 
 ## What is verified
 
