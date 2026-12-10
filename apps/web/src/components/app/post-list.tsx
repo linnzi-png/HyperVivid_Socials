@@ -1,5 +1,6 @@
 import { NETWORK_LABELS } from "@hypervivid/core";
 import { ui } from "@/components/app/ui";
+import { isEditable } from "@/lib/post-edit";
 import { type PostView, summarize, type TargetStatus } from "@/lib/posts";
 import { PostActions } from "./post-actions";
 
@@ -61,7 +62,12 @@ export function PostList({ posts, empty }: { posts: PostView[]; empty: string })
                 ))}
               </ul>
             ) : null}
-            <PostActions postId={post.id} canCancel={canCancel} canRetry={canRetry} />
+            <PostActions
+              postId={post.id}
+              canEdit={isEditable(post.status, post.targets.map((t) => t.status))}
+              canCancel={canCancel}
+              canRetry={canRetry}
+            />
           </li>
         );
       })}

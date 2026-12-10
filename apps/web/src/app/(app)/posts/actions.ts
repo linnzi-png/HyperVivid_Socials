@@ -6,6 +6,7 @@ import { z } from "zod";
 import { isSocialNetwork } from "@hypervivid/core";
 import { CAPABILITIES, type MediaAsset, validatePost } from "@hypervivid/publishers";
 import { requireWorkspace } from "@/lib/auth";
+import { editError } from "@/lib/post-edit";
 import { createClient } from "@/lib/supabase/server";
 import { formatForNetwork, inferFormat } from "@/lib/publishing/format";
 import { runWorker } from "@/lib/publishing/run";
@@ -46,17 +47,19 @@ function runWorkerSoon() {
   });
 }
 
-export async function createPost(raw: PostInput): Promise<PostResult> {
+type Supabase = Awaited<ReturnType<typeof createClient>>;
+type Checked = { ok: true; input: z.infer<typeof postInput>; format: ReturnType<typeof inferFormat>; publishAt: Date | null };
+
+/** Everything that must hold before a post is saved or changed: shape, time, files, accounts and each network's limits. */
+async function checkPost(raw: PostInput, workspaceId: string, supabase: Supabase): Promise<Checked | (PostResult & { ok: false })> {
   const parsed = postInput.safeParse(raw);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "That post isn't valid." };
   const input = parsed.data;
-  const { workspace } = await requireWorkspace();
-  const supabase = await createClient();
 
   if (input.when.mode !== "draft" && input.connectionIds.length === 0) {
     return { ok: false, error: "Pick at least one account to post to." };
   }
-  if (input.media.some((m) => !m.path.startsWith(`${workspace.id}/`))) {
+  if (input.media.some((m) => !m.path.startsWith(`${workspaceId}/`))) {
     return { ok: false, error: "One of the files isn't in your workspace. Upload it again." };
   }
   const publishAt =
@@ -69,10 +72,10 @@ export async function createPost(raw: PostInput): Promise<PostResult> {
   const { data: connections, error: connError } = await supabase
     .from("social_connections")
     .select("id, network, account_kind, remote_id, display_name, status")
-    .eq("workspace_id", workspace.id)
+    .eq("workspace_id", workspaceId)
     .in("id", input.connectionIds.length ? input.connectionIds : ["00000000-0000-0000-0000-000000000000"]);
   if (connError) return { ok: false, error: "Couldn't load your accounts. Try again." };
-  if ((connections ?? []).length !== input.connectionIds.length) {
+  if ((connections ?? []).length !== new Set(input.connectionIds).size) {
     return { ok: false, error: "One of those accounts is no longer connected." };
   }
 
@@ -98,6 +101,29 @@ export async function createPost(raw: PostInput): Promise<PostResult> {
   if (issues.length > 0 && input.when.mode !== "draft") {
     return { ok: false, error: "Fix these before posting:", issues };
   }
+  return { ok: true, input: { ...input, connectionIds: [...new Set(input.connectionIds)] }, format, publishAt };
+}
+
+function mediaRows(postId: string, media: z.infer<typeof postInput>["media"], offset = 0) {
+  return media.map((m, i) => ({
+    post_id: postId,
+    storage_path: m.path,
+    kind: m.kind,
+    mime_type: m.mimeType,
+    size_bytes: m.sizeBytes,
+    position: offset + i,
+    width: m.width ?? null,
+    height: m.height ?? null,
+    duration_seconds: m.durationSeconds ?? null,
+  }));
+}
+
+export async function createPost(raw: PostInput): Promise<PostResult> {
+  const { workspace } = await requireWorkspace();
+  const supabase = await createClient();
+  const checked = await checkPost(raw, workspace.id, supabase);
+  if (!checked.ok) return checked;
+  const { input, format, publishAt } = checked;
 
   const { data: post, error: postError } = await supabase
     .from("posts")
@@ -118,19 +144,7 @@ export async function createPost(raw: PostInput): Promise<PostResult> {
   };
 
   if (input.media.length) {
-    const { error } = await supabase.from("post_media").insert(
-      input.media.map((m, position) => ({
-        post_id: post.id,
-        storage_path: m.path,
-        kind: m.kind,
-        mime_type: m.mimeType,
-        size_bytes: m.sizeBytes,
-        position,
-        width: m.width ?? null,
-        height: m.height ?? null,
-        duration_seconds: m.durationSeconds ?? null,
-      })),
-    );
+    const { error } = await supabase.from("post_media").insert(mediaRows(post.id, input.media));
     if (error) return undo("Couldn't attach your files. Try again.");
   }
   if (input.connectionIds.length) {
@@ -149,6 +163,55 @@ export async function createPost(raw: PostInput): Promise<PostResult> {
   }
   refresh();
   return { ok: true, postId: post.id };
+}
+
+/**
+ * Changes a draft or a scheduled post that hasn't started going out. The
+ * database makes the change in one step (`save_post_edit`), so the worker can
+ * never pick the post up half-edited and two saves can't interleave. `loadedAt`
+ * is the post's last-changed time as the editor loaded it; if someone saved it
+ * since, this save is refused instead of overwriting their work.
+ */
+export async function updatePost(postId: string, loadedAt: string, raw: PostInput): Promise<PostResult> {
+  if (!z.uuid().safeParse(postId).success) return { ok: false, error: "That post was not found." };
+  if (!z.iso.datetime({ offset: true }).safeParse(loadedAt).success) return { ok: false, error: editError({ message: "post_changed" }) };
+  const { workspace } = await requireWorkspace();
+  const supabase = await createClient();
+  const checked = await checkPost(raw, workspace.id, supabase);
+  if (!checked.ok) return checked;
+  const { input, format, publishAt } = checked;
+
+  // One transaction in the database: it locks the post and its accounts, refuses
+  // if anything has started going out, and otherwise saves every change and the
+  // schedule together. A refused or failed save leaves the post exactly as it was.
+  const { data: removed, error } = await supabase.rpc("save_post_edit", {
+    p_post_id: postId,
+    p_expected_updated_at: loadedAt,
+    p_caption: input.caption,
+    p_title: input.title || null,
+    p_format: format,
+    p_visibility: input.visibility,
+    // Order in the list is the order on the post.
+    p_media: input.media.map((m) => ({
+      storage_path: m.path,
+      kind: m.kind,
+      mime_type: m.mimeType,
+      size_bytes: m.sizeBytes,
+      width: m.width ?? null,
+      height: m.height ?? null,
+      duration_seconds: m.durationSeconds ?? null,
+    })),
+    p_connection_ids: input.connectionIds,
+    p_publish_at: publishAt ? publishAt.toISOString() : null,
+  });
+  if (error) return { ok: false, error: editError(error) };
+
+  // Files dropped from the post are only deleted once the save has gone through.
+  const dropped = (removed ?? []) as string[];
+  if (dropped.length) await supabase.storage.from("post-media").remove(dropped);
+  if (publishAt && input.when.mode === "now") runWorkerSoon();
+  refresh();
+  return { ok: true, postId };
 }
 
 const idInput = z.uuid();

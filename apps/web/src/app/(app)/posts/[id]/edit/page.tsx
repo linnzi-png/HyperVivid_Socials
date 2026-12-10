@@ -1,0 +1,60 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { Suspense } from "react";
+import { z } from "zod";
+import { ui } from "@/components/app/ui";
+import { requireWorkspace } from "@/lib/auth";
+import { availability } from "@/lib/networks";
+import { isEditable } from "@/lib/post-edit";
+import { getPostForEdit, listConnections } from "@/lib/posts";
+import { Composer } from "../../../compose/composer";
+
+export const metadata: Metadata = { title: "Edit post" };
+
+async function Loaded({ params }: PageProps<"/posts/[id]/edit">) {
+  const { id } = await params;
+  if (!z.uuid().safeParse(id).success) notFound();
+  const { workspace } = await requireWorkspace();
+  const [post, connections] = await Promise.all([getPostForEdit(workspace.id, id), listConnections(workspace.id)]);
+  if (!post) notFound();
+
+  if (!isEditable(post.status, post.targetStatuses)) {
+    return (
+      <div className={ui.card}>
+        <p className="mb-4">This post has already started going out, so it can&apos;t be changed. You can create a new post instead.</p>
+        <Link href="/posts" className={ui.secondary}>Back to posts</Link>
+      </div>
+    );
+  }
+
+  // Accounts that need reconnecting stay listed when the post already uses them, so saving doesn't silently drop them.
+  const accounts = connections.filter((c) => c.status === "active" || post.connectionIds.includes(c.id));
+  return (
+    <Composer
+      workspaceId={workspace.id}
+      accounts={accounts.map((c) => ({ id: c.id, network: c.network, name: c.displayName, ready: availability(c.network) === "ready" }))}
+      initial={{
+        postId: post.id,
+        updatedAt: post.updatedAt,
+        caption: post.caption,
+        title: post.title ?? "",
+        visibility: post.visibility,
+        connectionIds: post.connectionIds,
+        publishAt: post.status === "scheduled" ? post.publishAt : null,
+        media: post.media.map((m, i) => ({ ...m, name: `${m.kind === "video" ? "Video" : "Image"} ${i + 1}` })),
+      }}
+    />
+  );
+}
+
+export default function EditPostPage(props: PageProps<"/posts/[id]/edit">) {
+  return (
+    <>
+      <h1 className={`${ui.h1} mb-6`}>Edit post</h1>
+      <Suspense fallback={<p className="text-muted">Loading…</p>}>
+        <Loaded {...props} />
+      </Suspense>
+    </>
+  );
+}

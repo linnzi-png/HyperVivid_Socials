@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { as, connect, createUser, type Db, user, workspaceOf } from "./support/db";
+import { anon, as, connect, createUser, type Db, user, workspaceOf } from "./support/db";
 
 let db: Db;
 let other: Db;
@@ -211,6 +211,133 @@ describe("posts and targets", () => {
         expect(rows[0].idempotency_key).not.toBe(before);
       });
     } finally {
+      await db.query("delete from public.posts where id = $1", [postId]);
+    }
+  });
+});
+
+describe("editing an unsent post", () => {
+  const edit = `select public.save_post_edit($1, (select updated_at from public.posts where id = $1), $2, null, 'text', 'public', $3::jsonb, $4::uuid[], $5) as removed`;
+  const file = (ws: string, name: string) => ({
+    storage_path: `${ws}/uploads/${name}`, kind: "image", mime_type: "image/png", size_bytes: 10,
+  });
+
+  it("saves content, files, accounts and the schedule together", async () => {
+    const future = new Date(Date.now() + 3_600_000).toISOString();
+    const postId = await postWithTargets(wsA, [connA], "scheduled", future);
+    await db.query(
+      `insert into public.post_media (post_id, storage_path, kind, mime_type, size_bytes, position, alt_text)
+       values ($1, $2, 'image', 'image/png', 10, 0, 'kept'), ($1, $3, 'image', 'image/png', 10, 1, null)`,
+      [postId, `${wsA}/uploads/keep.png`, `${wsA}/uploads/drop.png`],
+    );
+    try {
+      await as(db, user(alice), async (q) => {
+        const later = new Date(Date.now() + 7_200_000).toISOString();
+        const media = JSON.stringify([file(wsA, "new.png"), file(wsA, "keep.png")]);
+        const { rows } = await q.query<{ removed: string[] }>(edit, [postId, "changed", media, [connA2], later]);
+        expect(rows[0]!.removed).toEqual([`${wsA}/uploads/drop.png`]);
+        const post = await q.query("select caption, status, publish_at from public.posts where id = $1", [postId]);
+        expect(post.rows[0]).toMatchObject({ caption: "changed", status: "scheduled" });
+        expect(new Date(post.rows[0].publish_at).toISOString()).toBe(later);
+        const targets = await q.query("select connection_id, status from public.post_targets where post_id = $1", [postId]);
+        expect(targets.rows).toEqual([{ connection_id: connA2, status: "scheduled" }]);
+        const files = await q.query(
+          "select storage_path, position, alt_text from public.post_media where post_id = $1 order by position",
+          [postId],
+        );
+        expect(files.rows).toEqual([
+          { storage_path: `${wsA}/uploads/new.png`, position: 0, alt_text: null },
+          { storage_path: `${wsA}/uploads/keep.png`, position: 1, alt_text: "kept" },
+        ]);
+      });
+    } finally {
+      await db.query("delete from public.posts where id = $1", [postId]);
+    }
+  });
+
+  it("saving without a time leaves the post a draft", async () => {
+    const future = new Date(Date.now() + 3_600_000).toISOString();
+    const postId = await postWithTargets(wsA, [connA], "scheduled", future);
+    try {
+      await as(db, user(alice), async (q) => {
+        await q.query(edit, [postId, "later", "[]", [connA], null]);
+        const post = await q.query("select status from public.posts where id = $1", [postId]);
+        expect(post.rows[0].status).toBe("draft");
+        const targets = await q.query("select status from public.post_targets where post_id = $1", [postId]);
+        expect(targets.rows).toEqual([{ status: "draft" }]);
+      });
+    } finally {
+      await db.query("delete from public.posts where id = $1", [postId]);
+    }
+  });
+
+  it("a post that has started going out is refused and its schedule is left alone", async () => {
+    const past = new Date(Date.now() - 60_000).toISOString();
+    const postId = await postWithTargets(wsA, [connA, connA2], "scheduled", past);
+    await db.query("update public.post_targets set status = 'publishing' where post_id = $1 and connection_id = $2", [postId, connA]);
+    try {
+      await as(db, user(alice), async (q) => {
+        await rejects(q, edit, [postId, "too late", "[]", [connA2], null], /post_not_editable/);
+        const post = await q.query("select caption, status from public.posts where id = $1", [postId]);
+        expect(post.rows[0]).toEqual({ caption: "hello", status: "scheduled" });
+        const targets = await q.query("select status from public.post_targets where post_id = $1 order by status", [postId]);
+        expect(targets.rows.map((r) => r.status).sort()).toEqual(["publishing", "scheduled"]);
+      });
+    } finally {
+      await db.query("delete from public.posts where id = $1", [postId]);
+    }
+  });
+
+  it("a save from an out-of-date copy is refused, so it cannot overwrite a newer save", async () => {
+    const postId = await postWithTargets(wsA, [connA]);
+    try {
+      await as(db, user(alice), async (q) => {
+        await rejects(
+          q,
+          "select public.save_post_edit($1, $2, 'stale', null, 'text', 'public', '[]'::jsonb, $3::uuid[], null)",
+          [postId, new Date(Date.now() - 86_400_000).toISOString(), [connA]],
+          /post_changed/,
+        );
+        const post = await q.query("select caption from public.posts where id = $1", [postId]);
+        expect(post.rows[0].caption).toBe("hello");
+      });
+    } finally {
+      await db.query("delete from public.posts where id = $1", [postId]);
+    }
+  });
+
+  it("another workspace's member cannot edit the post, or attach another workspace's account or files", async () => {
+    const postId = await postWithTargets(wsA, [connA]);
+    try {
+      await as(db, user(bob), (q) => rejects(q, edit, [postId, "mine now", "[]", [], null], /post_not_found/));
+      await as(db, anon, (q) => rejects(q, edit, [postId, "mine now", "[]", [], null], /permission denied/));
+      await as(db, user(alice), async (q) => {
+        await rejects(q, edit, [postId, "x", "[]", [connB], null], /not connected to this workspace/);
+        await rejects(q, edit, [postId, "x", JSON.stringify([file(wsB, "theirs.png")]), [connA], null], /workspace folder/);
+      });
+    } finally {
+      await db.query("delete from public.posts where id = $1", [postId]);
+    }
+  });
+
+  it("the worker cannot claim a post while an edit holds it", async () => {
+    const past = new Date(Date.now() - 60_000).toISOString();
+    const postId = await postWithTargets(wsA, [connA, connA2], "scheduled", past);
+    try {
+      await db.query("begin");
+      await db.query("set local role authenticated");
+      await db.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: alice, role: "authenticated" })]);
+      // The edit is open: it has locked the post and its targets and not committed yet.
+      await db.query(edit, [postId, "mid-edit", "[]", [connA, connA2], past]);
+      await other.query("begin");
+      await other.query("set local role service_role");
+      const claimed = await other.query("select id from public.claim_due_targets(50) where post_id = $1", [postId]);
+      expect(claimed.rowCount).toBe(0);
+      await other.query("rollback");
+      await db.query("rollback");
+    } finally {
+      await db.query("rollback").catch(() => undefined);
+      await other.query("rollback").catch(() => undefined);
       await db.query("delete from public.posts where id = $1", [postId]);
     }
   });

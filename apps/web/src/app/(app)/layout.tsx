@@ -9,6 +9,7 @@ const nav = [
   { href: "/compose", label: "Create" },
   { href: "/posts", label: "Posts" },
   { href: "/accounts", label: "Accounts" },
+  { href: "/settings", label: "Settings" },
 ] as const;
 
 async function Account() {

@@ -2,11 +2,8 @@
 
 import { refresh } from "next/cache";
 import { z } from "zod";
-import { isSocialNetwork } from "@hypervivid/core";
 import { requireWorkspace } from "@/lib/auth";
-import { tokenKey } from "@/lib/crypto";
-import { getAdapter } from "@/lib/networks";
-import { loadTokens } from "@/lib/publishing/store";
+import { revokeConnection } from "@/lib/connect/revoke";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
@@ -26,17 +23,7 @@ export async function disconnectAccount(connectionId: string): Promise<{ revoked
   if (!conn) return { revoked: false };
 
   const admin = createAdminClient();
-  let revoked = false;
-  const adapter = isSocialNetwork(conn.network) ? getAdapter(conn.network) : null;
-  try {
-    const tokens = await loadTokens(admin, await tokenKey(), conn.id, conn.scopes ?? []);
-    if (adapter?.revoke && tokens) {
-      await adapter.revoke(tokens);
-      revoked = true;
-    }
-  } catch (error) {
-    console.error(`Revoking ${conn.network} access failed; deleting the connection anyway`, error);
-  }
+  const revoked = await revokeConnection(admin, conn);
 
   const { error } = await admin.from("social_connections").delete().eq("id", conn.id);
   if (error) throw new Error(`Couldn't disconnect: ${error.message}`);
