@@ -3,14 +3,14 @@ import { PublisherError, type AdapterContext, type MediaAsset, type PublishReque
 import { createInstagramAdapter } from "./instagram";
 import { FIXED_NOW, fakeFetch, json, type FakeFetch } from "./fake-fetch.test-util";
 
-const GRAPH = "https://graph.instagram.com/v25.0";
+const GRAPH = "https://graph.facebook.com/v27.0";
 const USER = "17841400000000001";
-const context: AdapterContext = { tokens: { accessToken: "IGQ.tok", scopes: [] } };
+const context: AdapterContext = { tokens: { accessToken: "EAA.tok", scopes: [] } };
 const jpeg: MediaAsset = { id: "m1", kind: "image", mimeType: "image/jpeg", sizeBytes: 500_000, url: "https://storage.test/signed/a.jpg", width: 1080, height: 1350 };
 const reel: MediaAsset = { id: "m2", kind: "video", mimeType: "video/mp4", sizeBytes: 9_000_000, url: "https://storage.test/signed/v.mp4", durationSeconds: 20 };
 
 function adapter(f: FakeFetch) {
-  return createInstagramAdapter({ clientId: "igid", clientSecret: "igsec", fetch: f.fetch, now: () => FIXED_NOW });
+  return createInstagramAdapter({ clientId: "appid", clientSecret: "appsec", configId: "cfg1", fetch: f.fetch, now: () => FIXED_NOW });
 }
 
 function request(overrides: Partial<PublishRequest> = {}): PublishRequest {
@@ -39,70 +39,84 @@ const graphFailure = (code: number, message: string, extra: Record<string, unkno
   json({ error: { message, type: "OAuthException", code, fbtrace_id: "t", ...extra } }, { status });
 
 describe("Instagram auth", () => {
-  it("builds the authorization URL with comma-separated scopes", () => {
+  it("builds the Facebook Login for Business URL with the configuration id and no scope list", () => {
     const url = adapter(fakeFetch()).getAuthorizationUrl({ redirectUri: "https://app.test/cb", state: "s1" });
-    expect(url.origin + url.pathname).toBe("https://www.instagram.com/oauth/authorize");
-    expect(url.searchParams.get("scope")).toBe("instagram_business_basic,instagram_business_content_publish");
-    expect(url.searchParams.get("client_id")).toBe("igid");
+    expect(url.origin + url.pathname).toBe("https://www.facebook.com/dialog/oauth");
+    expect(url.searchParams.get("client_id")).toBe("appid");
+    expect(url.searchParams.get("config_id")).toBe("cfg1");
+    expect(url.searchParams.get("redirect_uri")).toBe("https://app.test/cb");
     expect(url.searchParams.get("response_type")).toBe("code");
+    expect(url.searchParams.get("override_default_response_type")).toBe("true");
     expect(url.searchParams.get("state")).toBe("s1");
+    expect(url.searchParams.has("scope")).toBe(false);
   });
 
-  it("exchanges the code, then swaps the 1-hour token for a 60-day one", async () => {
-    const f = fakeFetch()
-      .on("POST", "https://api.instagram.com/oauth/access_token", () =>
-        json({ data: [{ access_token: "short", user_id: USER, permissions: "instagram_business_basic,instagram_business_content_publish" }] }),
-      )
-      .on("GET", "https://graph.instagram.com/access_token", () => json({ access_token: "long", token_type: "bearer", expires_in: 5184000 }));
-    const tokens = await adapter(f).exchangeCode({ code: "abc#_", redirectUri: "https://app.test/cb" });
-    const expiresAt = new Date(FIXED_NOW.getTime() + 5184000_000);
-    expect(tokens).toEqual({
-      accessToken: "long",
-      refreshToken: "long",
-      expiresAt,
-      refreshExpiresAt: expiresAt,
-      scopes: ["instagram_business_basic", "instagram_business_content_publish"],
-    });
-    expect(f.calls[0]?.form.get("code")).toBe("abc");
-    expect(f.calls[0]?.form.get("client_secret")).toBe("igsec");
-    expect(f.calls[1]?.url.searchParams.get("grant_type")).toBe("ig_exchange_token");
-    expect(f.calls[1]?.url.searchParams.get("access_token")).toBe("short");
+  it("exchanges the code for a token that does not expire", async () => {
+    const f = fakeFetch().on("GET", `${GRAPH}/oauth/access_token`, () => json({ access_token: "suat", token_type: "bearer" }));
+    const tokens = await adapter(f).exchangeCode({ code: "abc", redirectUri: "https://app.test/cb" });
+    expect(tokens).toEqual({ accessToken: "suat", scopes: ["instagram_basic", "instagram_content_publish"] });
+    const sent = f.calls[0]?.url.searchParams;
+    expect(sent?.get("client_id")).toBe("appid");
+    expect(sent?.get("client_secret")).toBe("appsec");
+    expect(sent?.get("code")).toBe("abc");
+    expect(sent?.has("redirect_uri")).toBe(false);
   });
 
-  it("refuses a connection that did not grant publishing", async () => {
-    const f = fakeFetch().on("POST", "https://api.instagram.com/oauth/access_token", () =>
-      json({ access_token: "short", user_id: USER, permissions: "instagram_business_basic" }),
-    );
+  it("keeps the expiry when the configuration issues expiring tokens", async () => {
+    const f = fakeFetch().on("GET", `${GRAPH}/oauth/access_token`, () => json({ access_token: "suat", expires_in: 5184000 }));
+    const tokens = await adapter(f).exchangeCode({ code: "abc", redirectUri: "https://app.test/cb" });
+    expect(tokens.expiresAt).toEqual(new Date(FIXED_NOW.getTime() + 5184000_000));
+    expect(tokens.refreshToken).toBeUndefined();
+  });
+
+  it("reports a refused code exchange", async () => {
+    const f = fakeFetch().on("GET", `${GRAPH}/oauth/access_token`, () => graphFailure(100, "This authorization code has been used."));
     const error = await rejection(adapter(f).exchangeCode({ code: "abc", redirectUri: "https://app.test/cb" }));
-    expect(error.code).toBe("permission_missing");
-    expect(f.calls).toHaveLength(1);
+    expect(error.message).toContain("authorization code has been used");
   });
 
-  it("refreshes the long-lived token with itself", async () => {
-    const f = fakeFetch().on("GET", "https://graph.instagram.com/refresh_access_token", () =>
-      json({ access_token: "newer", token_type: "bearer", expires_in: 5184000 }),
-    );
-    const tokens = await adapter(f).refreshTokens({ accessToken: "long", refreshToken: "long", scopes: ["instagram_business_basic"] });
-    expect(tokens.accessToken).toBe("newer");
-    expect(tokens.refreshToken).toBe("newer");
-    expect(tokens.scopes).toEqual(["instagram_business_basic"]);
-    expect(f.calls[0]?.url.searchParams.get("grant_type")).toBe("ig_refresh_token");
-    expect(f.calls[0]?.url.searchParams.get("access_token")).toBe("long");
+  it("cannot refresh: an expired connection has to be made again", async () => {
+    const f = fakeFetch();
+    expect((await rejection(adapter(f).refreshTokens({ accessToken: "old", scopes: [] }))).code).toBe("auth_expired");
+    expect(f.calls).toHaveLength(0);
   });
 
-  it("asks for a reconnect when the token can no longer be refreshed", async () => {
-    const f = fakeFetch().on("GET", "https://graph.instagram.com/refresh_access_token", () => graphFailure(190, "Session has expired"));
-    expect((await rejection(adapter(f).refreshTokens({ accessToken: "old", refreshToken: "old", scopes: [] }))).code).toBe("auth_expired");
-  });
-
-  it("lists the professional account by its user_id", async () => {
-    const f = fakeFetch().on("GET", `${GRAPH}/me`, () =>
-      json({ user_id: USER, id: "999", username: "studio", name: "Studio", account_type: "Business", profile_picture_url: "https://cdn.test/p.jpg" }),
+  it("lists every Instagram account the person shared", async () => {
+    const f = fakeFetch().on("GET", `${GRAPH}/me/assigned_instagram_accounts`, () =>
+      json({
+        data: [
+          { id: USER, username: "studio", name: "Studio", profile_picture_url: "https://cdn.test/p.jpg" },
+          { id: "17841400000000002", username: "second" },
+          { username: "no-id" },
+        ],
+        paging: { cursors: { before: "a", after: "b" } },
+      }),
     );
     expect(await adapter(f).listAccounts(context)).toEqual([
       { network: "instagram", kind: "business", remoteId: USER, displayName: "Studio", handle: "studio", avatarUrl: "https://cdn.test/p.jpg" },
+      { network: "instagram", kind: "business", remoteId: "17841400000000002", displayName: "second", handle: "second" },
     ]);
-    expect(f.calls[0]?.url.searchParams.get("fields")).toContain("user_id");
+    expect(f.calls[0]?.url.searchParams.get("access_token")).toBe("EAA.tok");
+  });
+
+  it("reads every page of shared accounts", async () => {
+    const f = fakeFetch().on("GET", `${GRAPH}/me/assigned_instagram_accounts`, (call) =>
+      call.url.searchParams.get("after") === "b"
+        ? json({ data: [{ id: "17841400000000002", username: "second" }], paging: { cursors: { before: "b", after: "c" } } })
+        : json({
+            data: [{ id: USER, username: "studio" }],
+            paging: { cursors: { before: "a", after: "b" }, next: "https://elsewhere.test/next" },
+          }),
+    );
+    const accounts = await adapter(f).listAccounts(context);
+    expect(accounts.map((a) => a.remoteId)).toEqual([USER, "17841400000000002"]);
+    expect(f.calls).toHaveLength(2);
+    expect(f.calls.every((c) => c.url.origin === "https://graph.facebook.com")).toBe(true);
+  });
+
+  it("lists nothing when no account was shared", async () => {
+    const f = fakeFetch().on("GET", `${GRAPH}/me/assigned_instagram_accounts`, () => json({ data: [] }));
+    expect(await adapter(f).listAccounts(context)).toEqual([]);
   });
 
   it("has no revoke call", () => {
@@ -124,7 +138,7 @@ describe("Instagram publish", () => {
     expect(create?.form.get("image_url")).toBe(jpeg.url);
     expect(create?.form.get("caption")).toBe("Launch day #amplivid");
     expect(create?.form.get("alt_text")).toBe("A desk");
-    expect(create?.form.get("access_token")).toBe("IGQ.tok");
+    expect(create?.form.get("access_token")).toBe("EAA.tok");
     expect(create?.url.search).toBe("");
     expect(f.callsTo("POST", `${GRAPH}/${USER}/media_publish`)[0]?.form.get("creation_id")).toBe("17900000000000001");
   });

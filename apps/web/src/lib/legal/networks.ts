@@ -70,11 +70,11 @@ export const networkDataUses: readonly NetworkDataUse[] = [
   {
     id: "instagram",
     name: "Instagram",
-    via: "Instagram API with Instagram Login (Meta)",
+    via: "Instagram API with Unified Login (Meta)",
     scopes: [
-      "instagram_business_basic",
-      "instagram_business_content_publish",
-      "instagram_business_manage_insights",
+      "instagram_basic",
+      "instagram_content_publish",
+      "instagram_manage_insights",
     ],
     data: [
       "Your Instagram professional account ID, username and profile picture",
@@ -86,8 +86,8 @@ export const networkDataUses: readonly NetworkDataUse[] = [
       "Publish the photos, carousels and Reels you choose, with the caption you choose",
       "Show how your posts perform in your Amplivid stats",
     ],
-    revokeUrl: "https://www.instagram.com/accounts/manage_access/",
-    revokeLabel: "Instagram: Settings, Website permissions, Apps and websites",
+    revokeUrl: "https://business.facebook.com/settings/",
+    revokeLabel: "Meta Business Suite: Settings, Integrations, Connected apps",
     privacyUrl: "https://privacycenter.instagram.com/policy",
   },
   {

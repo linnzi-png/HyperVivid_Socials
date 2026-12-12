@@ -16,8 +16,8 @@
 import type { PublisherError, PublisherErrorCode } from "../errors";
 import { errorFromResponse, isRecord, num, readJson, send, str, type Http } from "./shared";
 
-/** One pinned Graph version for both hosts. The docs list v25.0 and v26.0 as current; v25.0 is on both. */
-export const META_GRAPH_VERSION = "v25.0";
+/** One pinned Graph version for Instagram and Facebook. v27.0 is the version in the Unified Login guides (2026-12-12). */
+export const META_GRAPH_VERSION = "v27.0";
 
 /** Graph object ids are digits, with an underscore in Page post ids ({page}_{post}). */
 export function isGraphId(value: string): boolean {

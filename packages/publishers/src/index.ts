@@ -7,7 +7,7 @@ export type { OAuthAppConfig } from "./adapters/shared";
 export { s256CodeChallenge } from "./adapters/shared";
 export { createTikTokAdapter, planTikTokChunks, TIKTOK_SCOPES, type TikTokChunkPlan } from "./adapters/tiktok";
 export { createYouTubeAdapter, YOUTUBE_SCOPES } from "./adapters/youtube";
-export { createInstagramAdapter, INSTAGRAM_SCOPES } from "./adapters/instagram";
+export { createInstagramAdapter, INSTAGRAM_SCOPES, type InstagramAppConfig } from "./adapters/instagram";
 export { createFacebookAdapter, FACEBOOK_SCOPES } from "./adapters/facebook";
 export { META_GRAPH_VERSION } from "./adapters/meta";
 export { createLinkedInAdapter, escapeLinkedInCommentary, LINKEDIN_API_VERSION, LINKEDIN_SCOPES } from "./adapters/linkedin";

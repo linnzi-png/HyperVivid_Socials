@@ -1,42 +1,50 @@
 /**
- * Instagram adapter: Instagram API with Instagram Login (Business Login for
- * Instagram), publishing to a professional account through media containers.
+ * Instagram adapter: Instagram API with Unified Login (built on Facebook Login
+ * for Business), publishing to a professional account through media containers.
  *
- * Sources (checked 2026-12-10):
- * - https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/business-login.md
- * - https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/get-started.md
- * - https://developers.facebook.com/documentation/instagram-platform/reference/access_token.md
+ * Meta's console (2026-12-12): "API setup with Instagram login is not available
+ * for newer apps", so this is the only setup a new app can use.
+ *
+ * Sources (checked 2026-12-12):
+ * - https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login
+ * - https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/get-started
+ * - https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/authentication
+ * - https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/migration
+ * Publishing references (checked 2026-12-10):
  * - https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user/media.md
  * - https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user/media_publish.md
  * - https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-container.md
- * - https://developers.facebook.com/documentation/instagram-platform/reference/instagram-media.md
  * - https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/error-codes.md
  *
  * Notes from the docs that shape this file:
- * - The client id and secret are the app's *Instagram* app id and secret, not
- *   the Facebook app id.
+ * - The client id and secret are the Meta app's own id and secret. Login goes
+ *   to the Facebook dialog with a config_id: a Facebook Login for Business
+ *   configuration made in the App Dashboard, which holds the permissions and
+ *   assets we ask for. The config_id is not a secret.
+ * - The code is exchanged for a Business Integration System User access token.
+ *   It belongs to the person's business portfolio, and /me is that system user,
+ *   not the Instagram account: accounts come from /me/assigned_instagram_accounts
+ *   and every call names the Instagram account id on graph.facebook.com.
+ * - Whether the token expires is set on the configuration. Refreshing one that
+ *   does (the token management API, which needs the client business id) is not
+ *   built: an expired token means reconnecting.
+ * - The documented login URL shows no state parameter. We send one, as the
+ *   Facebook dialog it opens accepts it; unverified until a live connect.
  * - Instagram fetches media from a URL itself ("must be on a public server"),
  *   so we pass our signed storage URL and upload nothing.
  * - Publishing is two steps: create a container, then media_publish once the
  *   container's status_code is FINISHED. Videos take a while, so publish()
  *   returns "processing" and getPublishStatus() finishes the job. The publish
  *   id is "{ig-user-id}:{container-id}" because media_publish needs both.
- * - There is no refresh token: the 60-day access token is refreshed with
- *   itself (it must be at least 24 hours old and not yet expired). We store it
- *   as the refresh token too and ask to be refreshed well before expiry.
- * - No revoke call is documented, so there is no revoke(); the creator removes
- *   access in Instagram's settings and we delete our copy of the token.
+ * - No revoke call is used, so there is no revoke(); the person removes the
+ *   app from their business portfolio and we delete our copy of the token.
  * - The docs disagree on the carousel size (10 in the error list, 20 in the
  *   parameter table); we keep to 10. Videos inside carousels are not built yet.
- * - The Content Publishing guide and the refresh_access_token reference page
- *   could not be read on 2026-12-10; the refresh call here follows the
- *   business-login guide.
  */
 
 import { CAPABILITIES } from "../capabilities";
 import type {
   AdapterContext,
-  AuthTokens,
   ConnectedAccount,
   MediaAsset,
   PublishRequest,
@@ -50,24 +58,26 @@ import {
   expiryFrom,
   fail,
   guard,
+  isRecord,
   notBuiltYet,
-  oauthForm,
-  parseScopes,
+  readJson,
   str,
   uncertainOutcome,
   type OAuthAppConfig,
 } from "./shared";
 
-export const INSTAGRAM_SCOPES = ["instagram_business_basic", "instagram_business_content_publish"] as const;
+export const INSTAGRAM_SCOPES = ["instagram_basic", "instagram_content_publish"] as const;
 
-/** Refresh the 60-day token once it is about 10 days old, whenever the account next posts. */
-export const INSTAGRAM_REFRESH_MARGIN_MS = 50 * 24 * 60 * 60 * 1000;
+/** The Meta app's id and secret, plus the Facebook Login for Business configuration to log in with. */
+export interface InstagramAppConfig extends OAuthAppConfig {
+  readonly configId: string;
+}
 
-const AUTHORIZE_URL = "https://www.instagram.com/oauth/authorize";
-const TOKEN_URL = "https://api.instagram.com/oauth/access_token";
-const LONG_LIVED_URL = "https://graph.instagram.com/access_token";
-const REFRESH_URL = "https://graph.instagram.com/refresh_access_token";
-const GRAPH = `https://graph.instagram.com/${META_GRAPH_VERSION}`;
+const DIALOG_URL = "https://www.facebook.com/dialog/oauth";
+const GRAPH = `https://graph.facebook.com/${META_GRAPH_VERSION}`;
+const TOKEN_URL = `${GRAPH}/oauth/access_token`;
+/** 100 accounts a page, so 2,000 accounts in one connect. */
+const ACCOUNT_PAGES_MAX = 20;
 
 const MB = 1024 * 1024;
 const VIDEO_TYPES = new Set(["video/mp4", "video/quicktime"]);
@@ -132,7 +142,7 @@ function splitPublishId(remotePublishId: string): { user: string; container: str
   return { user, container };
 }
 
-export function createInstagramAdapter(config: OAuthAppConfig): PublisherAdapter {
+export function createInstagramAdapter(config: InstagramAppConfig): PublisherAdapter {
   const http = createHttp("instagram", config);
 
   async function createContainer(context: AdapterContext, user: string, params: Record<string, string | undefined>): Promise<string> {
@@ -240,106 +250,89 @@ export function createInstagramAdapter(config: OAuthAppConfig): PublisherAdapter
     return advance(context, user, container, IMAGE_CHECK_MS);
   }
 
-  async function longLived(url: string, params: Record<string, string>, what: string, previous?: AuthTokens): Promise<AuthTokens> {
-    const response = await graphGet(http, url, params);
-    if (!response.ok) {
-      const error = await graphError(http, response, what);
-      // A token Instagram will not extend is one the creator has to renew by reconnecting.
-      throw error.code === "validation_failed" ? fail("instagram", "auth_expired", error.message, { remoteCode: error.remoteCode }) : error;
-    }
-    const body = await graphRecord(response);
-    const accessToken = str(body.access_token);
-    if (!accessToken) throw fail("instagram", "unknown", "Instagram returned no long-lived access token.");
-    const expiresAt = expiryFrom(http.now(), body.expires_in);
-    return {
-      accessToken,
-      refreshToken: accessToken,
-      scopes: previous?.scopes ?? [],
-      ...(expiresAt ? { expiresAt, refreshExpiresAt: expiresAt } : {}),
-    };
-  }
-
   return {
     network: "instagram",
     capabilities: CAPABILITIES.instagram,
     scopes: INSTAGRAM_SCOPES,
-    refreshMarginMs: INSTAGRAM_REFRESH_MARGIN_MS,
 
     getAuthorizationUrl(request) {
-      const url = new URL(AUTHORIZE_URL);
+      const url = new URL(DIALOG_URL);
       url.searchParams.set("client_id", config.clientId);
+      url.searchParams.set("config_id", config.configId);
       url.searchParams.set("redirect_uri", request.redirectUri);
       url.searchParams.set("response_type", "code");
-      url.searchParams.set("scope", INSTAGRAM_SCOPES.join(","));
+      // The login URL the App Dashboard generates carries this, so that the
+      // response_type above is honoured for a system-user configuration.
+      url.searchParams.set("override_default_response_type", "true");
+      // Always offer both the Instagram and the Facebook way of logging in.
+      url.searchParams.set("prompt", "login");
       url.searchParams.set("state", request.state);
       return url;
     },
 
     exchangeCode: (request) =>
       guard("instagram", async () => {
-        const raw = await oauthForm(
-          http,
-          TOKEN_URL,
-          {
-            client_id: config.clientId,
-            client_secret: config.clientSecret,
-            grant_type: "authorization_code",
-            redirect_uri: request.redirectUri,
-            code: request.code.replace(/#_$/, ""), // Instagram appends "#_" to the redirect
-          },
-          "exchange",
-        );
-        // Documented as { data: [ { access_token, user_id, permissions } ] }; accept the flat form too.
-        const first = Array.isArray(raw.data) ? (raw.data as unknown[])[0] : undefined;
-        const body = typeof first === "object" && first !== null ? (first as Record<string, unknown>) : raw;
-        const shortLived = str(body.access_token);
-        if (!shortLived) throw fail("instagram", "unknown", "Instagram returned no access token.");
-        const granted = parseScopes(body.permissions);
-        if (granted.length > 0 && !granted.includes("instagram_business_content_publish")) {
-          throw fail("instagram", "permission_missing", "Instagram: permission to publish was not granted. Connect again and allow it.");
-        }
-        const tokens = await longLived(
-          LONG_LIVED_URL,
-          { grant_type: "ig_exchange_token", client_secret: config.clientSecret, access_token: shortLived },
-          "could not finish connecting the account",
-        );
-        return { ...tokens, scopes: granted };
+        // As documented for this login: app id, app secret and code, with no redirect_uri.
+        const response = await graphGet(http, TOKEN_URL, {
+          client_id: config.clientId,
+          client_secret: config.clientSecret,
+          code: request.code,
+        });
+        if (!response.ok) throw await graphError(http, response, "could not connect the account");
+        const body = await graphRecord(response);
+        const accessToken = str(body.access_token);
+        if (!accessToken) throw fail("instagram", "unknown", "Instagram returned no access token.");
+        const expiresAt = expiryFrom(http.now(), body.expires_in);
+        // The permissions are fixed by the configuration; the token answer does not list them.
+        return { accessToken, scopes: [...INSTAGRAM_SCOPES], ...(expiresAt ? { expiresAt } : {}) };
       }),
 
-    refreshTokens: (tokens) =>
-      guard("instagram", () =>
-        longLived(
-          REFRESH_URL,
-          { grant_type: "ig_refresh_token", access_token: tokens.refreshToken ?? tokens.accessToken },
-          "could not refresh the connection",
-          tokens,
-        ),
-      ),
+    refreshTokens: () =>
+      Promise.reject(fail("instagram", "auth_expired", "Instagram: this connection has expired. Connect the account again.")),
 
     listAccounts: (context) =>
       guard("instagram", async () => {
-        const response = await graphGet(
-          http,
-          `${GRAPH}/me`,
-          { fields: "user_id,username,name,account_type,profile_picture_url", access_token: context.tokens.accessToken },
-          context.signal,
-        );
-        if (!response.ok) throw await graphError(http, response, "could not read the account");
-        const me = await graphRecord(response);
-        // user_id is the professional account's id, the one /{id}/media takes; id is app-scoped.
-        const remoteId = graphId(me.user_id) ?? graphId(me.id);
-        if (!remoteId) throw fail("instagram", "unknown", "Instagram returned no account id.");
-        const handle = str(me.username);
-        const avatarUrl = str(me.profile_picture_url);
-        const account: ConnectedAccount = {
-          network: "instagram",
-          kind: "business",
-          remoteId,
-          displayName: str(me.name) ?? handle ?? "Instagram account",
-          ...(handle !== undefined ? { handle } : {}),
-          ...(avatarUrl !== undefined ? { avatarUrl } : {}),
-        };
-        return [account];
+        const accounts: ConnectedAccount[] = [];
+        // Meta pages this list. We ask for the next page with the "after"
+        // cursor (never by following a URL from the response) until a page
+        // has no "next". The page cap only stops a cursor that never ends.
+        let after: string | undefined;
+        for (let page = 0; page < ACCOUNT_PAGES_MAX; page += 1) {
+          const response = await graphGet(
+            http,
+            `${GRAPH}/me/assigned_instagram_accounts`,
+            {
+              fields: "id,username,name,profile_picture_url",
+              limit: "100",
+              ...(after !== undefined ? { after } : {}),
+              access_token: context.tokens.accessToken,
+            },
+            context.signal,
+          );
+          if (!response.ok) throw await graphError(http, response, "could not read the shared Instagram accounts");
+          const json = await readJson(response);
+          const rows = isRecord(json) && Array.isArray(json.data) ? (json.data as unknown[]) : [];
+          for (const row of rows) {
+            if (!isRecord(row)) continue;
+            const remoteId = graphId(row.id);
+            if (!remoteId) continue;
+            const handle = str(row.username);
+            const avatarUrl = str(row.profile_picture_url);
+            accounts.push({
+              network: "instagram",
+              kind: "business",
+              remoteId,
+              displayName: str(row.name) ?? handle ?? "Instagram account",
+              ...(handle !== undefined ? { handle } : {}),
+              ...(avatarUrl !== undefined ? { avatarUrl } : {}),
+            });
+          }
+          const paging = isRecord(json) && isRecord(json.paging) ? json.paging : undefined;
+          const next = paging && isRecord(paging.cursors) ? str(paging.cursors.after) : undefined;
+          if (!paging || str(paging.next) === undefined || next === undefined || next === after) break;
+          after = next;
+        }
+        return accounts;
       }),
 
     validate,
