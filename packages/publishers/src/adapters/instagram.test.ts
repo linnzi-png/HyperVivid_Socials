@@ -99,6 +99,21 @@ describe("Instagram auth", () => {
     expect(f.calls[0]?.url.searchParams.get("access_token")).toBe("EAA.tok");
   });
 
+  it("reads every page of shared accounts", async () => {
+    const f = fakeFetch().on("GET", `${GRAPH}/me/assigned_instagram_accounts`, (call) =>
+      call.url.searchParams.get("after") === "b"
+        ? json({ data: [{ id: "17841400000000002", username: "second" }], paging: { cursors: { before: "b", after: "c" } } })
+        : json({
+            data: [{ id: USER, username: "studio" }],
+            paging: { cursors: { before: "a", after: "b" }, next: "https://elsewhere.test/next" },
+          }),
+    );
+    const accounts = await adapter(f).listAccounts(context);
+    expect(accounts.map((a) => a.remoteId)).toEqual([USER, "17841400000000002"]);
+    expect(f.calls).toHaveLength(2);
+    expect(f.calls.every((c) => c.url.origin === "https://graph.facebook.com")).toBe(true);
+  });
+
   it("lists nothing when no account was shared", async () => {
     const f = fakeFetch().on("GET", `${GRAPH}/me/assigned_instagram_accounts`, () => json({ data: [] }));
     expect(await adapter(f).listAccounts(context)).toEqual([]);

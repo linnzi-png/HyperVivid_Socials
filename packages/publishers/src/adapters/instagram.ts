@@ -76,6 +76,8 @@ export interface InstagramAppConfig extends OAuthAppConfig {
 const DIALOG_URL = "https://www.facebook.com/dialog/oauth";
 const GRAPH = `https://graph.facebook.com/${META_GRAPH_VERSION}`;
 const TOKEN_URL = `${GRAPH}/oauth/access_token`;
+/** 100 accounts a page, so 2,000 accounts in one connect. */
+const ACCOUNT_PAGES_MAX = 20;
 
 const MB = 1024 * 1024;
 const VIDEO_TYPES = new Set(["video/mp4", "video/quicktime"]);
@@ -290,30 +292,45 @@ export function createInstagramAdapter(config: InstagramAppConfig): PublisherAda
 
     listAccounts: (context) =>
       guard("instagram", async () => {
-        const response = await graphGet(
-          http,
-          `${GRAPH}/me/assigned_instagram_accounts`,
-          { fields: "id,username,name,profile_picture_url", limit: "100", access_token: context.tokens.accessToken },
-          context.signal,
-        );
-        if (!response.ok) throw await graphError(http, response, "could not read the shared Instagram accounts");
-        const json = await readJson(response);
-        const rows = isRecord(json) && Array.isArray(json.data) ? (json.data as unknown[]) : [];
         const accounts: ConnectedAccount[] = [];
-        for (const row of rows) {
-          if (!isRecord(row)) continue;
-          const remoteId = graphId(row.id);
-          if (!remoteId) continue;
-          const handle = str(row.username);
-          const avatarUrl = str(row.profile_picture_url);
-          accounts.push({
-            network: "instagram",
-            kind: "business",
-            remoteId,
-            displayName: str(row.name) ?? handle ?? "Instagram account",
-            ...(handle !== undefined ? { handle } : {}),
-            ...(avatarUrl !== undefined ? { avatarUrl } : {}),
-          });
+        // Meta pages this list. We ask for the next page with the "after"
+        // cursor (never by following a URL from the response) until a page
+        // has no "next". The page cap only stops a cursor that never ends.
+        let after: string | undefined;
+        for (let page = 0; page < ACCOUNT_PAGES_MAX; page += 1) {
+          const response = await graphGet(
+            http,
+            `${GRAPH}/me/assigned_instagram_accounts`,
+            {
+              fields: "id,username,name,profile_picture_url",
+              limit: "100",
+              ...(after !== undefined ? { after } : {}),
+              access_token: context.tokens.accessToken,
+            },
+            context.signal,
+          );
+          if (!response.ok) throw await graphError(http, response, "could not read the shared Instagram accounts");
+          const json = await readJson(response);
+          const rows = isRecord(json) && Array.isArray(json.data) ? (json.data as unknown[]) : [];
+          for (const row of rows) {
+            if (!isRecord(row)) continue;
+            const remoteId = graphId(row.id);
+            if (!remoteId) continue;
+            const handle = str(row.username);
+            const avatarUrl = str(row.profile_picture_url);
+            accounts.push({
+              network: "instagram",
+              kind: "business",
+              remoteId,
+              displayName: str(row.name) ?? handle ?? "Instagram account",
+              ...(handle !== undefined ? { handle } : {}),
+              ...(avatarUrl !== undefined ? { avatarUrl } : {}),
+            });
+          }
+          const paging = isRecord(json) && isRecord(json.paging) ? json.paging : undefined;
+          const next = paging && isRecord(paging.cursors) ? str(paging.cursors.after) : undefined;
+          if (!paging || str(paging.next) === undefined || next === undefined || next === after) break;
+          after = next;
         }
         return accounts;
       }),
