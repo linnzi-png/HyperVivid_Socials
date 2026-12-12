@@ -259,6 +259,9 @@ export function createInstagramAdapter(config: InstagramAppConfig): PublisherAda
       url.searchParams.set("config_id", config.configId);
       url.searchParams.set("redirect_uri", request.redirectUri);
       url.searchParams.set("response_type", "code");
+      // The login URL the App Dashboard generates carries this, so that the
+      // response_type above is honoured for a system-user configuration.
+      url.searchParams.set("override_default_response_type", "true");
       // Always offer both the Instagram and the Facebook way of logging in.
       url.searchParams.set("prompt", "login");
       url.searchParams.set("state", request.state);

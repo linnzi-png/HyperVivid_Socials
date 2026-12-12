@@ -46,6 +46,7 @@ describe("Instagram auth", () => {
     expect(url.searchParams.get("config_id")).toBe("cfg1");
     expect(url.searchParams.get("redirect_uri")).toBe("https://app.test/cb");
     expect(url.searchParams.get("response_type")).toBe("code");
+    expect(url.searchParams.get("override_default_response_type")).toBe("true");
     expect(url.searchParams.get("state")).toBe("s1");
     expect(url.searchParams.has("scope")).toBe(false);
   });
