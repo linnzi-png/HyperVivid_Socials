@@ -17,9 +17,11 @@ import {
 export type NetworkAvailability = "ready" | "needs_setup" | "coming_soon";
 
 interface NetworkSetup {
-  build?: (clientId: string, clientSecret: string) => PublisherAdapter;
+  build?: (clientId: string, clientSecret: string, extra: string) => PublisherAdapter;
   idEnv: string;
   secretEnv: string;
+  /** A third value the network cannot work without (not a secret). */
+  extraEnv?: string;
 }
 
 const SETUP: Record<SocialNetwork, NetworkSetup> = {
@@ -33,11 +35,13 @@ const SETUP: Record<SocialNetwork, NetworkSetup> = {
     idEnv: "GOOGLE_CLIENT_ID",
     secretEnv: "GOOGLE_CLIENT_SECRET",
   },
-  // One Meta app, two logins: Instagram Login has its own app id and secret.
+  // One Meta app for both. Instagram signs in through a Facebook Login for
+  // Business configuration, named by its id.
   instagram: {
-    build: (clientId, clientSecret) => createInstagramAdapter({ clientId, clientSecret }),
-    idEnv: "INSTAGRAM_APP_ID",
-    secretEnv: "INSTAGRAM_APP_SECRET",
+    build: (clientId, clientSecret, configId) => createInstagramAdapter({ clientId, clientSecret, configId }),
+    idEnv: "META_APP_ID",
+    secretEnv: "META_APP_SECRET",
+    extraEnv: "INSTAGRAM_CONFIG_ID",
   },
   facebook: {
     build: (clientId, clientSecret) => createFacebookAdapter({ clientId, clientSecret }),
@@ -54,7 +58,9 @@ const SETUP: Record<SocialNetwork, NetworkSetup> = {
 export function availability(network: SocialNetwork): NetworkAvailability {
   const setup = SETUP[network];
   if (!setup.build) return "coming_soon";
-  return process.env[setup.idEnv] && process.env[setup.secretEnv] ? "ready" : "needs_setup";
+  const ready =
+    process.env[setup.idEnv] && process.env[setup.secretEnv] && (!setup.extraEnv || process.env[setup.extraEnv]);
+  return ready ? "ready" : "needs_setup";
 }
 
 const built = new Map<SocialNetwork, PublisherAdapter>();
@@ -65,7 +71,11 @@ export function getAdapter(network: SocialNetwork): PublisherAdapter | null {
   let adapter = built.get(network);
   if (!adapter) {
     const setup = SETUP[network];
-    adapter = setup.build!(process.env[setup.idEnv]!, process.env[setup.secretEnv]!);
+    adapter = setup.build!(
+      process.env[setup.idEnv]!,
+      process.env[setup.secretEnv]!,
+      setup.extraEnv ? process.env[setup.extraEnv]! : "",
+    );
     built.set(network, adapter);
   }
   return adapter;

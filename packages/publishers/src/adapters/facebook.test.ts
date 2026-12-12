@@ -3,7 +3,7 @@ import { PublisherError, type AdapterContext, type MediaAsset, type PublishReque
 import { createFacebookAdapter } from "./facebook";
 import { FIXED_NOW, fakeFetch, json, type FakeFetch } from "./fake-fetch.test-util";
 
-const GRAPH = "https://graph.facebook.com/v25.0";
+const GRAPH = "https://graph.facebook.com/v27.0";
 const PAGE = "422575694827569";
 const context: AdapterContext = { tokens: { accessToken: "EAA.user", scopes: [] } };
 const photo: MediaAsset = { id: "m1", kind: "image", mimeType: "image/png", sizeBytes: 500_000, url: "https://storage.test/signed/a.png" };
@@ -47,7 +47,7 @@ const graphFailure = (code: number, message: string, status = 400) => json({ err
 describe("Facebook auth", () => {
   it("builds the login dialog URL", () => {
     const url = adapter(fakeFetch()).getAuthorizationUrl({ redirectUri: "https://app.test/cb", state: "s1" });
-    expect(url.origin + url.pathname).toBe("https://www.facebook.com/v25.0/dialog/oauth");
+    expect(url.origin + url.pathname).toBe("https://www.facebook.com/v27.0/dialog/oauth");
     expect(url.searchParams.get("scope")).toBe("pages_show_list,pages_read_engagement,pages_manage_posts");
     expect(url.searchParams.get("client_id")).toBe("fbid");
     expect(url.searchParams.get("state")).toBe("s1");
@@ -105,7 +105,7 @@ describe("Facebook auth", () => {
       { network: "facebook", kind: "page", remoteId: "300", displayName: "Third" },
     ]);
     expect(f.calls).toHaveLength(2);
-    expect(f.calls.every((c) => c.url.origin === "https://graph.facebook.com" && c.url.pathname === "/v25.0/me/accounts")).toBe(true);
+    expect(f.calls.every((c) => c.url.origin === "https://graph.facebook.com" && c.url.pathname === "/v27.0/me/accounts")).toBe(true);
   });
 });
 
