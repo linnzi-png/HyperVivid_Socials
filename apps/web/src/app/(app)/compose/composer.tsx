@@ -9,7 +9,7 @@ import { ui } from "@/components/app/ui";
 import { composeDraftKey, isEmptyDraft, parseComposeDraft, type ComposeDraft } from "@/lib/compose-draft";
 import { createClient } from "@/lib/supabase/client";
 import { formatForNetwork, inferFormat } from "@/lib/publishing/format";
-import { createPost, updatePost, type PostInput } from "../posts/actions";
+import { createPost, discardUploads, updatePost, type PostInput } from "../posts/actions";
 import { queueAccountIds as loadQueueAccountIds } from "../queue/actions";
 import { AiWriter } from "./ai-writer";
 
@@ -225,7 +225,7 @@ function ComposerForm({
   async function startOver() {
     const paths = uploads.flatMap((u) => (u.media && !u.saved ? [u.media.path] : []));
     forgetDraft();
-    if (paths.length) await createClient().storage.from("post-media").remove(paths);
+    if (paths.length) await discardUploads(paths);
     onStartOver();
   }
   const [error, setError] = useState<{ message: string; issues?: string[] } | null>(null);
@@ -330,7 +330,7 @@ function ComposerForm({
 
   async function removeUpload(upload: Upload) {
     setUploads((u) => u.filter((x) => x.key !== upload.key));
-    if (upload.media && !upload.saved) await createClient().storage.from("post-media").remove([upload.media.path]);
+    if (upload.media && !upload.saved) await discardUploads([upload.media.path]);
   }
 
   function submit() {
