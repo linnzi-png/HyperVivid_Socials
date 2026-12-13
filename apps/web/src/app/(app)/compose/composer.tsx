@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { NETWORK_LABELS, type SocialNetwork } from "@hypervivid/core";
 import { CAPABILITIES, characterCount, validatePost } from "@hypervivid/publishers";
 import { ui } from "@/components/app/ui";
 import { createClient } from "@/lib/supabase/client";
 import { formatForNetwork, inferFormat } from "@/lib/publishing/format";
 import { createPost, updatePost, type PostInput } from "../posts/actions";
+import { queueAccountIds as loadQueueAccountIds } from "../queue/actions";
 import { AiWriter } from "./ai-writer";
 
 const MAX_FILE_BYTES = 50 * 1024 * 1024; // Supabase Free plan upload cap.
@@ -97,7 +98,7 @@ export function Composer({
   start: startFrom,
   campaigns = [],
   aiEnabled = false,
-  queueAccountIds = [],
+  queueAccountIds: queueAccountIdsAtLoad = [],
 }: {
   workspaceId: string;
   accounts: Account[];
@@ -127,6 +128,34 @@ export function Composer({
   );
   const [error, setError] = useState<{ message: string; issues?: string[] } | null>(null);
   const [pending, start] = useTransition();
+  const [queueAccountIds, setQueueAccountIds] = useState(queueAccountIdsAtLoad);
+
+  // The browser can show a kept copy of this page (Back, or returning from the
+  // Queue page), so the posting times it loaded with may be out of date. Ask
+  // again whenever "Add to queue" is on screen.
+  useEffect(() => {
+    if (mode !== "queue") return;
+    let stale = false;
+    const load = () => {
+      loadQueueAccountIds().then(
+        (ids) => {
+          if (!stale) setQueueAccountIds(ids);
+        },
+        () => {}, // Keep what we have; saving still checks on the server.
+      );
+    };
+    load();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("pageshow", load);
+    return () => {
+      stale = true;
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pageshow", load);
+    };
+  }, [mode]);
 
   const picked = accounts.filter((a) => selected.includes(a.id));
   const media = uploads.flatMap((u) => (u.media ? [u.media] : []));
