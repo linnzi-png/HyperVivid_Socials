@@ -134,6 +134,8 @@ export interface SlideLayout {
   /** The accent bar above the text. */
   bar: { x: number; y: number; width: number; height: number; color: string };
   text: TextOp[];
+  /** False when the words are too many for the slide even at the smallest text size. */
+  fits: boolean;
 }
 
 export interface SlideFonts {
@@ -198,5 +200,6 @@ export function layoutSlide(
     background: style.background,
     bar: { x: PAD, y: Math.round(top - 40), width: 120, height: 12, color: accent },
     text,
+    fits: fit.height <= available,
   };
 }

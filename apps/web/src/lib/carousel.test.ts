@@ -121,8 +121,16 @@ describe("layoutSlide", () => {
     const layout = layoutSlide(wide, long, { index: 1, total: 3, style, fonts });
     const first = layout.text[0]!;
     expect(Number(/(\d+)px/.exec(first.font)![1])).toBeLessThan(72);
+    expect(layout.fits).toBe(true);
     const body = layout.text.filter((op) => op.font.startsWith("400"));
     expect(Math.max(...body.map((op) => op.y))).toBeLessThan(SLIDE_HEIGHT - 96 - 30);
+  });
+
+  it("says when the words do not fit even at the smallest size", () => {
+    const opts = { index: 1, total: 3, style, fonts };
+    const lines = Array.from({ length: 30 }, (_, i) => `Tip ${i + 1}`).join("\n");
+    expect(layoutSlide(measure, { heading: "Checklist", body: lines }, opts).fits).toBe(false);
+    expect(layoutSlide(measure, { heading: "Checklist", body: "Three short tips." }, opts).fits).toBe(true);
   });
 
   it("uses the creator's accent color when it is a valid color", () => {

@@ -62,9 +62,9 @@ function paint(ctx: CanvasRenderingContext2D, layout: SlideLayout) {
 }
 
 /** Draws one slide on a canvas at full size, once the fonts it uses have loaded. */
-async function drawSlide(canvas: HTMLCanvasElement, slide: Slide, index: number, total: number, look: Look): Promise<boolean> {
+async function drawSlide(canvas: HTMLCanvasElement, slide: Slide, index: number, total: number, look: Look): Promise<{ fits: boolean } | null> {
   const ctx = canvas.getContext("2d");
-  if (!ctx) return false;
+  if (!ctx) return null;
   const fonts = pageFonts();
   // Without this the first drawing can come out in a fallback font.
   await Promise.all([document.fonts.load(`700 72px ${fonts.display}`), document.fonts.load(`400 44px ${fonts.sans}`)]).catch(() => undefined);
@@ -72,29 +72,47 @@ async function drawSlide(canvas: HTMLCanvasElement, slide: Slide, index: number,
     ctx.font = font;
     return ctx.measureText(text).width;
   };
-  paint(ctx, layoutSlide(measure, slide, { index, total, style: slideStyle(look.styleId), accent: look.accent, footer: look.footer, fonts }));
-  return true;
+  const layout = layoutSlide(measure, slide, { index, total, style: slideStyle(look.styleId), accent: look.accent, footer: look.footer, fonts });
+  paint(ctx, layout);
+  return { fits: layout.fits };
 }
 
 function SlidePreview({ slide, index, total, look }: { slide: Slide; index: number; total: number; look: Look }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const [tooLong, setTooLong] = useState(false);
   useEffect(() => {
-    if (ref.current) void drawSlide(ref.current, slide, index, total, look);
+    let current = true;
+    if (ref.current) {
+      void drawSlide(ref.current, slide, index, total, look).then((drawn) => {
+        if (current) setTooLong(drawn !== null && !drawn.fits);
+      });
+    }
+    return () => {
+      current = false;
+    };
   }, [slide, index, total, look]);
   return (
-    <canvas
+    <>
+      <canvas
       ref={ref}
       width={SLIDE_WIDTH}
       height={SLIDE_HEIGHT}
       role="img"
       aria-label={`Slide ${index + 1} of ${total}: ${[slide.heading, slide.body].filter(Boolean).join(". ")}`}
       className="aspect-[4/5] w-full rounded-xl border border-line"
-    />
+      />
+      {tooLong ? (
+        <p className={ui.error} role="alert">
+          Too many words for one slide. Shorten it, or move some to a new slide.
+        </p>
+      ) : null}
+    </>
   );
 }
 
-function toPng(canvas: HTMLCanvasElement): Promise<Blob | null> {
-  return new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+// JPEG, because Instagram takes no other picture format and every network takes this one.
+function toJpeg(canvas: HTMLCanvasElement): Promise<Blob | null> {
+  return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
 }
 
 export function CarouselMaker({
@@ -168,16 +186,17 @@ export function CarouselMaker({
       canvas.height = SLIDE_HEIGHT;
       for (const [i, slide] of ready.entries()) {
         const drawn = await drawSlide(canvas, slide, i, ready.length, look);
-        const png = drawn ? await toPng(canvas) : null;
-        if (!png) throw new Error("This browser couldn't make the slide pictures.");
+        const picture = drawn ? await toJpeg(canvas) : null;
+        if (!picture) throw new Error("This browser couldn't make the slide pictures.");
+        if (!drawn?.fits) throw new Error(`Slide ${i + 1} has too many words to fit. Shorten it, or move some to a new slide.`);
         const key = crypto.randomUUID();
-        const path = `${workspaceId}/uploads/${key}.png`;
-        const { error: uploadError } = await supabase.storage.from("post-media").upload(path, png, { contentType: "image/png", upsert: false });
+        const path = `${workspaceId}/uploads/${key}.jpg`;
+        const { error: uploadError } = await supabase.storage.from("post-media").upload(path, picture, { contentType: "image/jpeg", upsert: false });
         if (uploadError) throw new Error("Uploading the slides failed. Try again.");
         uploaded.push({
           key,
-          name: `Slide ${i + 1}.png`,
-          media: { path, kind: "image", mimeType: "image/png", sizeBytes: png.size, width: SLIDE_WIDTH, height: SLIDE_HEIGHT },
+          name: `Slide ${i + 1}.jpg`,
+          media: { path, kind: "image", mimeType: "image/jpeg", sizeBytes: picture.size, width: SLIDE_WIDTH, height: SLIDE_HEIGHT },
         });
       }
       // The composer brings back an unsaved post kept in this browser, so the
