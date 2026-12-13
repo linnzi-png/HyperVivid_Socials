@@ -12,6 +12,12 @@ function adapter(f: FakeFetch) {
   return createYouTubeAdapter({ clientId: "cid", clientSecret: "sec", fetch: f.fetch, now: () => FIXED_NOW });
 }
 
+function listPosts(f: FakeFetch, limit: number) {
+  const list = adapter(f).listRecentPosts;
+  if (!list) throw new Error("this adapter cannot list posts");
+  return list(context, request().account, limit);
+}
+
 function request(overrides: Partial<PublishRequest> = {}): PublishRequest {
   return {
     account: { network: "youtube", kind: "channel", remoteId: "UC1", displayName: "Ch" },
@@ -214,5 +220,86 @@ describe("YouTube status and errors", () => {
     const error = await rejection(adapter(f).publish(context, request()));
     expect(error.code).toBe("unknown");
     expect(f.callsTo("POST", UPLOAD)).toHaveLength(0);
+  });
+
+  describe("numbers", () => {
+    const API = "https://www.googleapis.com/youtube/v3";
+    const account = request().account;
+
+    it("lists the channel's newest uploads with their numbers", async () => {
+      const f = fakeFetch()
+        .on("GET", `${API}/channels`, () => json({ items: [{ id: "UC1", contentDetails: { relatedPlaylists: { uploads: "UU1" } } }] }))
+        .on("GET", `${API}/playlistItems`, () => json({ items: [{ contentDetails: { videoId: "a" } }, { contentDetails: { videoId: "b" } }] }))
+        .on("GET", `${API}/videos`, () =>
+          json({
+            items: [
+              {
+                id: "b",
+                snippet: { title: "Older", publishedAt: "2026-11-01T10:00:00Z", thumbnails: { medium: { url: "https://i.test/b.jpg" } } },
+                statistics: { viewCount: "40", commentCount: "1" },
+              },
+              {
+                id: "a",
+                snippet: { title: "Newer", publishedAt: "2026-12-01T10:00:00Z", thumbnails: { default: { url: "https://i.test/a.jpg" } } },
+                statistics: { viewCount: "1200", likeCount: "30", commentCount: "4" },
+              },
+            ],
+          }),
+        );
+      const posts = await listPosts(f, 30);
+
+      expect(posts).toEqual([
+        {
+          remotePostId: "a",
+          title: "Newer",
+          url: "https://www.youtube.com/watch?v=a",
+          thumbnailUrl: "https://i.test/a.jpg",
+          publishedAt: new Date("2026-12-01T10:00:00Z"),
+          metrics: { remotePostId: "a", fetchedAt: FIXED_NOW, views: 1200, likes: 30, comments: 4 },
+        },
+        {
+          remotePostId: "b",
+          title: "Older",
+          url: "https://www.youtube.com/watch?v=b",
+          thumbnailUrl: "https://i.test/b.jpg",
+          publishedAt: new Date("2026-11-01T10:00:00Z"),
+          metrics: { remotePostId: "b", fetchedAt: FIXED_NOW, views: 40, comments: 1 },
+        },
+      ]);
+      expect(f.callsTo("GET", `${API}/channels`)[0]?.url.searchParams.get("id")).toBe("UC1");
+      const list = f.callsTo("GET", `${API}/playlistItems`)[0]?.url.searchParams;
+      expect(list?.get("playlistId")).toBe("UU1");
+      expect(list?.get("maxResults")).toBe("30");
+      expect(f.callsTo("GET", `${API}/videos`)[0]?.url.searchParams.get("id")).toBe("a,b");
+    });
+
+    it("gives an empty list for a channel that has never uploaded", async () => {
+      const f = fakeFetch()
+        .on("GET", `${API}/channels`, () => json({ items: [{ id: "UC1", contentDetails: { relatedPlaylists: { uploads: "UU1" } } }] }))
+        .on("GET", `${API}/playlistItems`, () => googleError(404, "playlistNotFound"));
+      expect(await listPosts(f, 30)).toEqual([]);
+      expect(f.callsTo("GET", `${API}/videos`)).toHaveLength(0);
+    });
+
+    it("reads the subscriber count, unless the channel hides it", async () => {
+      const shown = fakeFetch().on("GET", `${API}/channels`, () => json({ items: [{ id: "UC1", statistics: { subscriberCount: "87" } }] }));
+      expect(await adapter(shown).fetchAccountMetrics(context, account)).toEqual({ remoteAccountId: "UC1", fetchedAt: FIXED_NOW, followers: 87 });
+
+      const hidden = fakeFetch().on("GET", `${API}/channels`, () =>
+        json({ items: [{ id: "UC1", statistics: { subscriberCount: "87", hiddenSubscriberCount: true } }] }),
+      );
+      expect(await adapter(hidden).fetchAccountMetrics(context, account)).toEqual({ remoteAccountId: "UC1", fetchedAt: FIXED_NOW });
+    });
+
+    it("reads numbers for given videos", async () => {
+      const f = fakeFetch().on("GET", `${API}/videos`, () => json({ items: [{ id: "a", statistics: { viewCount: "3", likeCount: "1" } }] }));
+      expect(await adapter(f).fetchPostMetrics(context, ["a"])).toEqual([{ remotePostId: "a", fetchedAt: FIXED_NOW, views: 3, likes: 1 }]);
+      expect(f.callsTo("GET", `${API}/videos`)[0]?.url.searchParams.get("part")).toBe("statistics");
+    });
+
+    it("says the sign-in expired on a 401", async () => {
+      const f = fakeFetch().on("GET", `${API}/channels`, () => googleError(401, "authError"));
+      expect((await rejection(listPosts(f, 30))).code).toBe("auth_expired");
+    });
   });
 });

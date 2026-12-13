@@ -10,6 +10,7 @@ const nav = [
   { href: "/carousel", label: "Carousel" },
   { href: "/posts", label: "Posts" },
   { href: "/queue", label: "Queue" },
+  { href: "/analysis", label: "Analysis" },
   { href: "/campaigns", label: "Campaigns" },
   { href: "/ideas", label: "Ideas" },
   { href: "/accounts", label: "Accounts" },
@@ -18,20 +19,20 @@ const nav = [
 
 async function Account() {
   const user = await getUser();
-  return <span className="hidden max-w-48 truncate text-sm text-muted sm:inline">{user?.email}</span>;
+  return <span className="hidden max-w-48 truncate text-sm text-muted xl:inline">{user?.email}</span>;
 }
 
 export default function AppLayout({ children }: LayoutProps<"/">) {
   return (
     <div className="flex min-h-full flex-1 flex-col">
       <header className="sticky top-0 z-20 border-b border-line bg-canvas/90 backdrop-blur">
-        <div className="mx-auto flex h-16 max-w-5xl items-center gap-4 px-4 sm:px-6">
+        <div className="mx-auto flex h-16 max-w-7xl items-center gap-4 px-4 sm:px-6">
           <Link href="/home" aria-label="Amplivid home" className="shrink-0">
             <Lockup size={24} />
           </Link>
           <nav aria-label="App" className="flex flex-1 items-center gap-1 overflow-x-auto text-sm font-semibold">
             {nav.map((item) => (
-              <Link key={item.href} href={item.href} className="rounded-lg px-3 py-2 text-body hover:bg-raised hover:text-ink">
+              <Link key={item.href} href={item.href} className="shrink-0 rounded-lg px-2.5 py-2 text-body hover:bg-raised hover:text-ink">
                 {item.label}
               </Link>
             ))}
