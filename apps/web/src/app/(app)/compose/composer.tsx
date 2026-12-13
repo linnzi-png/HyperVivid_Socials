@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
 import { NETWORK_LABELS, type SocialNetwork } from "@hypervivid/core";
@@ -96,6 +97,7 @@ export function Composer({
   start: startFrom,
   campaigns = [],
   aiEnabled = false,
+  queueAccountIds = [],
 }: {
   workspaceId: string;
   accounts: Account[];
@@ -105,6 +107,8 @@ export function Composer({
   campaigns?: { id: string; name: string }[];
   /** Whether AI writing is set up on this deployment. */
   aiEnabled?: boolean;
+  /** Accounts that have weekly posting times, so a post to them can be added to the queue. */
+  queueAccountIds?: string[];
 }) {
   const router = useRouter();
   const [selected, setSelected] = useState<string[]>(
@@ -114,7 +118,7 @@ export function Composer({
   const [campaignId, setCampaignId] = useState(initial?.campaignId ?? startFrom?.campaignId ?? "");
   const [title, setTitle] = useState(initial?.title ?? "");
   const [visibility, setVisibility] = useState<"public" | "private">(initial?.visibility ?? "public");
-  const [mode, setMode] = useState<"now" | "schedule" | "draft">(
+  const [mode, setMode] = useState<"now" | "schedule" | "queue" | "draft">(
     initial ? (initial.publishAt ? "schedule" : "draft") : startFrom?.date ? "schedule" : "now",
   );
   const [at, setAt] = useState(() => localDateTimeValue(initial?.publishAt ? new Date(initial.publishAt) : startTime(startFrom?.date)));
@@ -129,6 +133,7 @@ export function Composer({
   const format = inferFormat(media);
   const uploading = uploads.some((u) => u.state === "uploading");
   const wantsTitle = picked.some((a) => CAPABILITIES[a.network].requiresTitle);
+  const canQueue = picked.some((a) => queueAccountIds.includes(a.id));
 
   const issues = useMemo(
     () =>
@@ -216,7 +221,8 @@ export function Composer({
     });
   }
 
-  const blocked = pending || uploading || (mode !== "draft" && (picked.length === 0 || issues.length > 0));
+  const blocked =
+    pending || uploading || (mode !== "draft" && (picked.length === 0 || issues.length > 0)) || (mode === "queue" && !canQueue);
 
   return (
     <form
@@ -347,6 +353,7 @@ export function Composer({
             [
               ["now", "Post now"],
               ["schedule", "Schedule"],
+              ["queue", "Add to queue"],
               ["draft", "Save as draft"],
             ] as const
           ).map(([value, label]) => (
@@ -365,6 +372,22 @@ export function Composer({
               className={`${ui.input} mt-2`}
             />
           ) : null}
+          {mode === "queue" ? (
+            <p className="mt-2 text-xs text-muted" aria-live="polite">
+              {canQueue ? (
+                picked.length > 1 ? (
+                  "It goes out to all the accounts you picked at once, at their next open posting time."
+                ) : (
+                  "It goes out at this account's next open posting time."
+                )
+              ) : (
+                <>
+                  {picked.length ? "The accounts you picked have no posting times yet. " : "Pick an account first. "}
+                  <Link href="/queue" className="underline">Set posting times</Link>
+                </>
+              )}
+            </p>
+          ) : null}
         </fieldset>
 
         {campaigns.length ? (
@@ -380,7 +403,7 @@ export function Composer({
         ) : null}
 
         <button type="submit" disabled={blocked} className={`${ui.primary} w-full`}>
-          {pending ? "Saving…" : mode === "now" ? "Post now" : mode === "schedule" ? (initial ? "Save and schedule" : "Schedule post") : "Save draft"}
+          {pending ? "Saving…" : mode === "now" ? "Post now" : mode === "schedule" ? (initial ? "Save and schedule" : "Schedule post") : mode === "queue" ? "Add to queue" : "Save draft"}
         </button>
       </aside>
     </form>

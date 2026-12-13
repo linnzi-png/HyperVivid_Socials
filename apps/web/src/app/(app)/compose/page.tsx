@@ -8,6 +8,7 @@ import { availability } from "@/lib/networks";
 import { getIdea, listCampaigns } from "@/lib/planner-data";
 import { listConnections } from "@/lib/posts";
 import { aiWritingEnabled } from "@/lib/ai/claude";
+import { listSlots } from "@/lib/queue-data";
 import { Composer } from "./composer";
 
 export const metadata: Metadata = { title: "Create a post" };
@@ -22,10 +23,11 @@ async function Loaded({ searchParams }: PageProps<"/compose">) {
   const date = z.iso.date().safeParse(one(query.date)).data;
 
   const { workspace } = await requireWorkspace();
-  const [all, campaigns, idea] = await Promise.all([
+  const [all, campaigns, idea, slots] = await Promise.all([
     listConnections(workspace.id),
     listCampaigns(workspace.id),
     ideaId ? getIdea(workspace.id, ideaId) : null,
+    listSlots(workspace.id),
   ]);
   const connections = all.filter((c) => c.status === "active");
   const openIdea = idea?.status === "open" ? idea : null;
@@ -41,6 +43,7 @@ async function Loaded({ searchParams }: PageProps<"/compose">) {
   return (
     <Composer
       aiEnabled={aiWritingEnabled()}
+      queueAccountIds={[...new Set(slots.map((s) => s.connectionId))]}
       campaigns={campaigns.map((c) => ({ id: c.id, name: c.name }))}
       start={{
         caption: openIdea ? [openIdea.title, openIdea.notes].filter(Boolean).join("\n\n") : undefined,
