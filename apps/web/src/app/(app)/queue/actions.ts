@@ -4,6 +4,7 @@ import { refresh } from "next/cache";
 import { z } from "zod";
 import { requireWorkspace } from "@/lib/auth";
 import { queueError } from "@/lib/queue";
+import { listSlots } from "@/lib/queue-data";
 import { createClient } from "@/lib/supabase/server";
 
 export type QueueResult = { ok: true } | { ok: false; error: string };
@@ -17,6 +18,17 @@ const slotsInput = z.object({
   /** The browser's time zone. It becomes the workspace's only when none is set yet. */
   timeZone: zoneInput.optional(),
 });
+
+/**
+ * The accounts that have posting times right now. The composer asks again
+ * each time it comes back on screen, because the copy of the page the browser
+ * kept may be older than the times the creator just added on the Queue page.
+ */
+export async function queueAccountIds(): Promise<string[]> {
+  const { workspace } = await requireWorkspace();
+  const slots = await listSlots(workspace.id);
+  return [...new Set(slots.map((s) => s.connectionId))];
+}
 
 /** Adds one posting time on each picked day. A day that already has that time is left as it is. */
 export async function addPostingTimes(raw: z.input<typeof slotsInput>): Promise<QueueResult> {

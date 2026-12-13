@@ -322,6 +322,26 @@ export async function retryPost(postId: string): Promise<void> {
   runWorkerSoon();
 }
 
+/**
+ * Deletes uploaded files the composer no longer wants, except any a saved
+ * post uses. The composer can't tell on its own: a copy of an unsaved post in
+ * a second tab still lists files that the first tab has since saved.
+ */
+export async function discardUploads(paths: string[]): Promise<void> {
+  const parsed = z.array(z.string().min(1).max(300)).max(20).safeParse(paths);
+  if (!parsed.success) return;
+  const { workspace } = await requireWorkspace();
+  const mine = parsed.data.filter((path) => path.startsWith(`${workspace.id}/uploads/`));
+  if (!mine.length) return;
+  const supabase = await createClient();
+  const { data: used, error } = await supabase.from("post_media").select("storage_path").in("storage_path", mine);
+  // Not knowing which files are in use, keep them all: a stray file costs less than a post without its video.
+  if (error) return;
+  const inUse = new Set((used ?? []).map((m) => m.storage_path as string));
+  const unused = mine.filter((path) => !inUse.has(path));
+  if (unused.length) await supabase.storage.from("post-media").remove(unused);
+}
+
 /** Returns a message for the person when the post could not be deleted. */
 export async function deletePost(postId: string): Promise<{ error: string } | undefined> {
   if (!idInput.safeParse(postId).success) return { error: "That post was not found." };

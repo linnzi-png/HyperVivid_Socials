@@ -2,13 +2,15 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { NETWORK_LABELS, type SocialNetwork } from "@hypervivid/core";
 import { CAPABILITIES, characterCount, validatePost } from "@hypervivid/publishers";
 import { ui } from "@/components/app/ui";
+import { composeDraftKey, isEmptyDraft, parseComposeDraft, type ComposeDraft } from "@/lib/compose-draft";
 import { createClient } from "@/lib/supabase/client";
 import { formatForNetwork, inferFormat } from "@/lib/publishing/format";
-import { createPost, updatePost, type PostInput } from "../posts/actions";
+import { createPost, discardUploads, updatePost, type PostInput } from "../posts/actions";
+import { queueAccountIds as loadQueueAccountIds } from "../queue/actions";
 import { AiWriter } from "./ai-writer";
 
 const MAX_FILE_BYTES = 50 * 1024 * 1024; // Supabase Free plan upload cap.
@@ -90,15 +92,7 @@ function startTime(date: string | undefined): Date {
   return Number.isNaN(morning.getTime()) || morning < soon ? soon : morning;
 }
 
-export function Composer({
-  workspaceId,
-  accounts,
-  initial,
-  start: startFrom,
-  campaigns = [],
-  aiEnabled = false,
-  queueAccountIds = [],
-}: {
+interface ComposerProps {
   workspaceId: string;
   accounts: Account[];
   initial?: ComposerInitial;
@@ -109,24 +103,161 @@ export function Composer({
   aiEnabled?: boolean;
   /** Accounts that have weekly posting times, so a post to them can be added to the queue. */
   queueAccountIds?: string[];
+}
+
+const noStore = () => () => {};
+
+/**
+ * The composer, with a new post's unsaved work brought back from the browser
+ * after a reload. A saved post being edited, and a post started from an idea,
+ * are left alone: they have their own starting content.
+ */
+export function Composer(props: ComposerProps) {
+  const keepsDraft = !props.initial && !props.start?.ideaId;
+  const storageKey = composeDraftKey(props.workspaceId);
+  // False on the server and while the page hydrates, so both render the same empty form first.
+  const inBrowser = useSyncExternalStore(noStore, () => true, () => false);
+  const [round, setRound] = useState(0);
+  const accountIds = props.accounts.map((a) => a.id).join(",");
+  const campaignIds = (props.campaigns ?? []).map((c) => c.id).join(",");
+  // Read once per mount of the form, not on every render: the form itself is what keeps the copy up to date.
+  const draft = useMemo(() => {
+    if (!inBrowser || !keepsDraft) return null;
+    try {
+      return parseComposeDraft(window.localStorage.getItem(storageKey), {
+        workspaceId: props.workspaceId,
+        accountIds: accountIds ? accountIds.split(",") : [],
+        campaignIds: campaignIds ? campaignIds.split(",") : [],
+      });
+    } catch {
+      return null; // Storage is off in this browser: the composer works as before.
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `round` re-reads after "Start over".
+  }, [inBrowser, keepsDraft, storageKey, props.workspaceId, accountIds, campaignIds, round]);
+  return (
+    <ComposerForm
+      key={`${draft ? "restored" : "fresh"}-${round}`}
+      {...props}
+      draft={draft ?? undefined}
+      storageKey={inBrowser && keepsDraft ? storageKey : undefined}
+      onStartOver={() => setRound((n) => n + 1)}
+    />
+  );
+}
+
+function ComposerForm({
+  workspaceId,
+  accounts,
+  initial,
+  start: startFrom,
+  campaigns = [],
+  aiEnabled = false,
+  queueAccountIds: queueAccountIdsAtLoad = [],
+  draft,
+  storageKey,
+  onStartOver,
+}: ComposerProps & {
+  /** Unsaved work kept in this browser from before a reload. */
+  draft?: ComposeDraft;
+  /** Where unsaved work is kept, or undefined when this post isn't kept. */
+  storageKey?: string;
+  onStartOver: () => void;
 }) {
   const router = useRouter();
   const [selected, setSelected] = useState<string[]>(
-    initial ? initial.connectionIds : accounts.filter((a) => a.ready).slice(0, 1).map((a) => a.id),
+    initial ? initial.connectionIds : draft ? draft.connectionIds : accounts.filter((a) => a.ready).slice(0, 1).map((a) => a.id),
   );
-  const [caption, setCaption] = useState(initial?.caption ?? startFrom?.caption ?? "");
-  const [campaignId, setCampaignId] = useState(initial?.campaignId ?? startFrom?.campaignId ?? "");
-  const [title, setTitle] = useState(initial?.title ?? "");
-  const [visibility, setVisibility] = useState<"public" | "private">(initial?.visibility ?? "public");
+  const [caption, setCaption] = useState(initial?.caption ?? draft?.caption ?? startFrom?.caption ?? "");
+  // A campaign or a day picked in the planner is the newer choice, so it wins over the kept copy.
+  const [campaignId, setCampaignId] = useState(initial?.campaignId ?? startFrom?.campaignId ?? draft?.campaignId ?? "");
+  const [title, setTitle] = useState(initial?.title ?? draft?.title ?? "");
+  const [visibility, setVisibility] = useState<"public" | "private">(initial?.visibility ?? draft?.visibility ?? "public");
   const [mode, setMode] = useState<"now" | "schedule" | "queue" | "draft">(
-    initial ? (initial.publishAt ? "schedule" : "draft") : startFrom?.date ? "schedule" : "now",
+    initial ? (initial.publishAt ? "schedule" : "draft") : startFrom?.date ? "schedule" : (draft?.mode ?? "now"),
   );
-  const [at, setAt] = useState(() => localDateTimeValue(initial?.publishAt ? new Date(initial.publishAt) : startTime(startFrom?.date)));
+  const [at, setAt] = useState(() => {
+    if (initial?.publishAt) return localDateTimeValue(new Date(initial.publishAt));
+    // A kept time that has passed is no use: start from the usual default.
+    if (draft && !startFrom?.date && new Date(draft.at).getTime() > Date.now()) return draft.at;
+    return localDateTimeValue(startTime(startFrom?.date));
+  });
   const [uploads, setUploads] = useState<Upload[]>(() =>
-    (initial?.media ?? []).map(({ name, ...media }) => ({ key: media.path, name, state: "done" as const, media, saved: true })),
+    initial
+      ? initial.media.map(({ name, ...media }) => ({ key: media.path, name, state: "done" as const, media, saved: true }))
+      : (draft?.uploads ?? []).map((u) => ({ ...u, state: "done" as const })),
   );
+  const [restored, setRestored] = useState(Boolean(draft));
+  /** Set once the post is saved, so the copy just cleared isn't written back. */
+  const finished = useRef(false);
+
+  // Keep a copy of the unsaved post in this browser after every change.
+  useEffect(() => {
+    if (!storageKey || finished.current) return;
+    const copy: ComposeDraft = {
+      v: 1,
+      caption,
+      title,
+      visibility,
+      connectionIds: selected,
+      campaignId,
+      mode,
+      at,
+      uploads: uploads.flatMap((u) => (u.state === "done" && u.media ? [{ key: u.key, name: u.name, media: u.media }] : [])),
+    };
+    try {
+      if (isEmptyDraft(copy)) window.localStorage.removeItem(storageKey);
+      else window.localStorage.setItem(storageKey, JSON.stringify(copy));
+    } catch {
+      // Storage is full or switched off. The post still saves as usual.
+    }
+  }, [storageKey, caption, title, visibility, selected, campaignId, mode, at, uploads]);
+
+  function forgetDraft() {
+    finished.current = true;
+    if (!storageKey) return;
+    try {
+      window.localStorage.removeItem(storageKey);
+    } catch {
+      // Nothing was kept.
+    }
+  }
+
+  async function startOver() {
+    const paths = uploads.flatMap((u) => (u.media && !u.saved ? [u.media.path] : []));
+    forgetDraft();
+    if (paths.length) await discardUploads(paths);
+    onStartOver();
+  }
   const [error, setError] = useState<{ message: string; issues?: string[] } | null>(null);
   const [pending, start] = useTransition();
+  const [queueAccountIds, setQueueAccountIds] = useState(queueAccountIdsAtLoad);
+
+  // The browser can show a kept copy of this page (Back, or returning from the
+  // Queue page), so the posting times it loaded with may be out of date. Ask
+  // again whenever "Add to queue" is on screen.
+  useEffect(() => {
+    if (mode !== "queue") return;
+    let stale = false;
+    const load = () => {
+      loadQueueAccountIds().then(
+        (ids) => {
+          if (!stale) setQueueAccountIds(ids);
+        },
+        () => {}, // Keep what we have; saving still checks on the server.
+      );
+    };
+    load();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("pageshow", load);
+    return () => {
+      stale = true;
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pageshow", load);
+    };
+  }, [mode]);
 
   const picked = accounts.filter((a) => selected.includes(a.id));
   const media = uploads.flatMap((u) => (u.media ? [u.media] : []));
@@ -199,7 +330,7 @@ export function Composer({
 
   async function removeUpload(upload: Upload) {
     setUploads((u) => u.filter((x) => x.key !== upload.key));
-    if (upload.media && !upload.saved) await createClient().storage.from("post-media").remove([upload.media.path]);
+    if (upload.media && !upload.saved) await discardUploads([upload.media.path]);
   }
 
   function submit() {
@@ -216,8 +347,10 @@ export function Composer({
         ideaId: initial ? undefined : startFrom?.ideaId,
         when: mode === "schedule" ? { mode, at: new Date(at).toISOString() } : { mode },
       });
-      if (result.ok) router.push("/posts");
-      else setError({ message: result.error, issues: result.issues });
+      if (result.ok) {
+        forgetDraft();
+        router.push("/posts");
+      } else setError({ message: result.error, issues: result.issues });
     });
   }
 
@@ -233,6 +366,14 @@ export function Composer({
       }}
     >
       <div className="space-y-5">
+        {restored ? (
+          <p className={ui.note} role="status">
+            We brought back the post you were working on.{" "}
+            <button type="button" className="underline" onClick={() => void startOver()}>Start over</button>
+            {" · "}
+            <button type="button" className="underline" onClick={() => setRestored(false)}>Hide</button>
+          </p>
+        ) : null}
         {wantsTitle ? (
           <div>
             <label htmlFor="title" className={ui.label}>Title <span className="font-normal text-muted">(YouTube)</span></label>
