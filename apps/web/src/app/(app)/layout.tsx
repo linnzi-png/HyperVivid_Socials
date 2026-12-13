@@ -7,6 +7,7 @@ import { signOut } from "../(auth)/actions";
 const nav = [
   { href: "/home", label: "Home" },
   { href: "/compose", label: "Create" },
+  { href: "/carousel", label: "Carousel" },
   { href: "/posts", label: "Posts" },
   { href: "/queue", label: "Queue" },
   { href: "/campaigns", label: "Campaigns" },

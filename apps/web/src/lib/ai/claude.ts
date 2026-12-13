@@ -1,6 +1,8 @@
 import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
+import type { Slide } from "../carousel";
+import { buildCarouselPrompt, carouselOutput, cleanCarousel, type CarouselRequest } from "./carousel";
 import { buildCaptionPrompt, captionLimit, captionOptions, cleanOptions, type CaptionRequest } from "./captions";
 
 /** AI writing is offered only when the server has an Anthropic API key. */
@@ -25,4 +27,22 @@ export async function writeCaptions(request: CaptionRequest): Promise<CaptionRes
   if (response.stop_reason === "refusal") return { ok: false, reason: "refused" };
   const options = cleanOptions(response.parsed_output?.options ?? [], captionLimit(request.networks));
   return options.length ? { ok: true, options } : { ok: false, reason: "empty" };
+}
+
+export type CarouselResult = { ok: true; slides: Slide[]; caption: string } | { ok: false; reason: "refused" | "empty" };
+
+/** Asks Claude to turn a script into carousel slides and a caption. Throws on network and API errors. */
+export async function writeCarousel(request: CarouselRequest): Promise<CarouselResult> {
+  const client = new Anthropic({ maxRetries: 2, timeout: 60_000 });
+  const { system, user } = buildCarouselPrompt(request);
+  const response = await client.messages.parse({
+    model: process.env.AI_WRITING_MODEL || "claude-sonnet-5-5",
+    max_tokens: 4000,
+    system,
+    messages: [{ role: "user", content: user }],
+    output_config: { effort: "low", format: zodOutputFormat(carouselOutput) },
+  });
+  if (response.stop_reason === "refusal") return { ok: false, reason: "refused" };
+  const cleaned = response.parsed_output ? cleanCarousel(response.parsed_output) : null;
+  return cleaned ? { ok: true, ...cleaned } : { ok: false, reason: "empty" };
 }
