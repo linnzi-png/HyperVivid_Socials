@@ -54,6 +54,19 @@ export async function addPostingTimes(raw: z.input<typeof slotsInput>): Promise<
     }
   }
 
+  // An editor's update above changes no row and reports no error, so check
+  // the zone really is set: times saved without one would be read as UTC
+  // while the page shows them in the browser's zone.
+  const { data: ws, error: wsError } = await supabase
+    .from("workspaces")
+    .select("time_zone")
+    .eq("id", workspace.id)
+    .maybeSingle();
+  if (wsError) return { ok: false, error: queueError(wsError) };
+  if (!ws?.time_zone) {
+    return { ok: false, error: "The workspace owner needs to set the time zone on this page before posting times can be added." };
+  }
+
   const { error } = await supabase.from("posting_slots").upsert(
     weekdays.map((weekday) => ({ connection_id: connectionId, weekday, local_time: time })),
     { onConflict: "connection_id,weekday,local_time", ignoreDuplicates: true },
