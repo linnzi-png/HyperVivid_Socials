@@ -10,6 +10,7 @@ import { isEditable } from "@/lib/post-edit";
 import { listCampaigns } from "@/lib/planner-data";
 import { getPostForEdit, listConnections } from "@/lib/posts";
 import { aiWritingEnabled } from "@/lib/ai/claude";
+import { listSlots } from "@/lib/queue-data";
 import { Composer } from "../../../compose/composer";
 
 export const metadata: Metadata = { title: "Edit post" };
@@ -18,10 +19,11 @@ async function Loaded({ params }: PageProps<"/posts/[id]/edit">) {
   const { id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
   const { workspace } = await requireWorkspace();
-  const [post, connections, allCampaigns] = await Promise.all([
+  const [post, connections, allCampaigns, slots] = await Promise.all([
     getPostForEdit(workspace.id, id),
     listConnections(workspace.id),
     listCampaigns(workspace.id, { includeArchived: true }),
+    listSlots(workspace.id),
   ]);
   if (!post) notFound();
 
@@ -41,6 +43,7 @@ async function Loaded({ params }: PageProps<"/posts/[id]/edit">) {
   return (
     <Composer
       aiEnabled={aiWritingEnabled()}
+      queueAccountIds={[...new Set(slots.map((s) => s.connectionId))]}
       campaigns={campaigns.map((c) => ({ id: c.id, name: c.archived ? `${c.name} (archived)` : c.name }))}
       workspaceId={workspace.id}
       accounts={accounts.map((c) => ({ id: c.id, network: c.network, name: c.displayName, ready: availability(c.network) === "ready" }))}

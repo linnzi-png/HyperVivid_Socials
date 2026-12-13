@@ -16,6 +16,17 @@ How the first usable loop works, and what has to be switched on for each piece.
 - **Settings.** `/settings` holds the profile name, a link to connected accounts, and Delete account, matching the labels the privacy policy and `/data-deletion` name.
 - **Delete account.** Order matters: uploaded files first (if that fails, nothing else has changed), then each network's access is revoked (best effort), then the auth user is deleted and the database removes the workspaces, posts, connections and tokens by cascade. Needs `SUPABASE_SECRET_KEY`.
 
+## Posting queue
+
+Each connected account can have weekly posting times, set on `/queue`: a weekday and a clock time in the workspace's time zone (`workspaces.time_zone`, taken from the browser with the first posting time; the owner can change it).
+
+"Add to queue" in the composer calls `queue_post`, which schedules the post for the next open posting time of its accounts. A queued post is an ordinary scheduled post, so editing, the calendar and the worker treat it like any other.
+
+- A post goes out to all of its accounts at one time: the earliest upcoming posting time of any of them. A time is taken when a scheduled post at that exact time already goes to one of those accounts.
+- Adds in one workspace run one after another, so two posts never get the same time.
+- A cancelled or rescheduled post gives its time back. Changing the time zone moves the posting times, not posts already queued.
+- When an edit switches a post to the queue, the edit is saved first and the queue step runs second. If the second step fails the post stays a draft and the message says so.
+
 ## Never twice, never lost
 
 - A target moves `scheduled -> publishing -> processing -> published | failed`. Only the service role can move it; creators can only schedule, unschedule or cancel the post, and a trigger mirrors that onto targets that haven't gone out.

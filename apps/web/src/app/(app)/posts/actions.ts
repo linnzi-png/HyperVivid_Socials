@@ -7,6 +7,7 @@ import { isSocialNetwork } from "@hypervivid/core";
 import { CAPABILITIES, type MediaAsset, validatePost } from "@hypervivid/publishers";
 import { requireWorkspace } from "@/lib/auth";
 import { editError } from "@/lib/post-edit";
+import { queueError } from "@/lib/queue";
 import { createClient } from "@/lib/supabase/server";
 import { formatForNetwork, inferFormat } from "@/lib/publishing/format";
 import { runWorker } from "@/lib/publishing/run";
@@ -34,6 +35,8 @@ const postInput = z.object({
   when: z.discriminatedUnion("mode", [
     z.object({ mode: z.literal("draft") }),
     z.object({ mode: z.literal("now") }),
+    /** The next open posting time of the picked accounts. The database picks it. */
+    z.object({ mode: z.literal("queue") }),
     z.object({ mode: z.literal("schedule"), at: z.iso.datetime({ offset: true }) }),
   ]),
 });
@@ -83,6 +86,16 @@ async function checkPost(raw: PostInput, workspaceId: string, supabase: Supabase
   if (connError) return { ok: false, error: "Couldn't load your accounts. Try again." };
   if ((connections ?? []).length !== new Set(input.connectionIds).size) {
     return { ok: false, error: "One of those accounts is no longer connected." };
+  }
+  if (input.when.mode === "queue") {
+    // Checked before anything is saved, so the usual reason a queue add fails never leaves a stray draft behind.
+    const { count, error: slotError } = await supabase
+      .from("posting_slots")
+      .select("id", { count: "exact", head: true })
+      .eq("workspace_id", workspaceId)
+      .in("connection_id", input.connectionIds);
+    if (slotError) return { ok: false, error: "Couldn't load your posting times. Try again." };
+    if (!count) return { ok: false, error: queueError({ message: "no_posting_times" }) };
   }
 
   // Check the post against every picked network before saving anything.
@@ -172,6 +185,10 @@ export async function createPost(raw: PostInput): Promise<PostResult> {
     if (error) return undo("Couldn't schedule the post. Try again.");
     if (input.when.mode === "now") runWorkerSoon();
   }
+  if (input.when.mode === "queue") {
+    const { error } = await supabase.rpc("queue_post", { p_post_id: post.id });
+    if (error) return undo(queueError(error));
+  }
   if (input.ideaId) {
     // The post is saved either way; an idea that stays open is only a loose end, so it is logged, not surfaced.
     const { error } = await supabase
@@ -257,6 +274,14 @@ export async function updatePost(postId: string, loadedAt: string, raw: PostInpu
   if (dropped.length) await supabase.storage.from("post-media").remove(dropped);
   if (publishAt && input.when.mode === "now") runWorkerSoon();
 
+  // The edit above left the post a draft; the queue then gives it its time.
+  // If that fails the changes are still saved, and the message says so.
+  let queueFailed: string | null = null;
+  if (input.when.mode === "queue") {
+    const { error: queueFailure } = await supabase.rpc("queue_post", { p_post_id: postId });
+    if (queueFailure) queueFailed = queueError(queueFailure);
+  }
+
   let campaignFailed = false;
   if (moveCampaign) {
     const { error: moveError } = await supabase
@@ -271,6 +296,7 @@ export async function updatePost(postId: string, loadedAt: string, raw: PostInpu
   }
   refresh();
   // Everything else is saved by now, so the message says exactly what is left to do.
+  if (queueFailed) return { ok: false, error: `Your changes were saved as a draft, but the post isn't in the queue. ${queueFailed}` };
   if (campaignFailed) return { ok: false, error: "Your changes were saved, but the campaign could not be changed. Reopen the post and pick the campaign again." };
   return { ok: true, postId };
 }

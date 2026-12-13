@@ -1,0 +1,82 @@
+"use server";
+
+import { refresh } from "next/cache";
+import { z } from "zod";
+import { requireWorkspace } from "@/lib/auth";
+import { queueError } from "@/lib/queue";
+import { createClient } from "@/lib/supabase/server";
+
+export type QueueResult = { ok: true } | { ok: false; error: string };
+
+const zoneInput = z.string().min(1).max(64);
+
+const slotsInput = z.object({
+  connectionId: z.uuid(),
+  weekdays: z.array(z.number().int().min(0).max(6)).min(1, "Pick at least one day.").max(7),
+  time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Pick a time."),
+  /** The browser's time zone. It becomes the workspace's only when none is set yet. */
+  timeZone: zoneInput.optional(),
+});
+
+/** Adds one posting time on each picked day. A day that already has that time is left as it is. */
+export async function addPostingTimes(raw: z.input<typeof slotsInput>): Promise<QueueResult> {
+  const parsed = slotsInput.safeParse(raw);
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "That posting time isn't valid." };
+  const { connectionId, time, timeZone } = parsed.data;
+  const weekdays = [...new Set(parsed.data.weekdays)];
+  const { workspace } = await requireWorkspace();
+  const supabase = await createClient();
+
+  // Read through RLS: only an account in the caller's own workspace comes back.
+  const { data: conn, error: connError } = await supabase
+    .from("social_connections")
+    .select("id")
+    .eq("workspace_id", workspace.id)
+    .eq("id", connectionId)
+    .maybeSingle();
+  if (connError) return { ok: false, error: queueError(connError) };
+  if (!conn) return { ok: false, error: "That account is no longer connected." };
+
+  // The first posting time fixes the time zone they are all read in. Only the
+  // owner may set it, so for anyone else this changes nothing and times stay
+  // in the zone the page showed them.
+  if (timeZone) {
+    const { error: zoneError } = await supabase
+      .from("workspaces")
+      .update({ time_zone: timeZone })
+      .eq("id", workspace.id)
+      .is("time_zone", null);
+    if (zoneError) console.error("Setting the workspace time zone failed", zoneError);
+  }
+
+  const { error } = await supabase.from("posting_slots").upsert(
+    weekdays.map((weekday) => ({ connection_id: connectionId, weekday, local_time: time })),
+    { onConflict: "connection_id,weekday,local_time", ignoreDuplicates: true },
+  );
+  if (error) return { ok: false, error: queueError(error) };
+  refresh();
+  return { ok: true };
+}
+
+export async function removePostingTime(slotId: string): Promise<QueueResult> {
+  if (!z.uuid().safeParse(slotId).success) return { ok: false, error: "That posting time was not found." };
+  const { workspace } = await requireWorkspace();
+  const supabase = await createClient();
+  const { error } = await supabase.from("posting_slots").delete().eq("workspace_id", workspace.id).eq("id", slotId);
+  if (error) return { ok: false, error: queueError(error) };
+  refresh();
+  return { ok: true };
+}
+
+/** Changes the time zone posting times are read in. Posts already in the queue keep the time they were given. */
+export async function setTimeZone(timeZone: string): Promise<QueueResult> {
+  const parsed = zoneInput.safeParse(timeZone);
+  if (!parsed.success) return { ok: false, error: queueError({ message: "unknown_time_zone" }) };
+  const { workspace } = await requireWorkspace();
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("workspaces").update({ time_zone: parsed.data }).eq("id", workspace.id).select("id");
+  if (error) return { ok: false, error: queueError(error) };
+  if (!data?.length) return { ok: false, error: "Only the workspace owner can change the time zone." };
+  refresh();
+  return { ok: true };
+}
