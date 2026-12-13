@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { ui } from "@/components/app/ui";
 import { TONES, TONE_LABELS, type Tone } from "@/lib/ai/captions";
@@ -126,7 +125,6 @@ export function CarouselMaker({
   accountIds: string[];
   campaignIds: string[];
 }) {
-  const router = useRouter();
   const [script, setScript] = useState("");
   const [tone, setTone] = useState<Tone>("friendly");
   const [count, setCount] = useState(0); // 0 lets the AI decide.
@@ -218,7 +216,10 @@ export function CarouselMaker({
         storageKey,
         JSON.stringify({ ...post, caption: post.caption.trim() ? post.caption : caption, uploads: [...post.uploads, ...uploaded] } satisfies ComposeDraft),
       );
-      router.push("/compose");
+      // A full page load, not a client-side move: a Create page opened earlier is
+      // kept by the browser with its old contents and would write those back
+      // over the slides just handed to it.
+      window.location.assign("/compose");
     } catch (cause) {
       // Don't leave pictures behind that no post will ever use.
       if (uploaded.length) await supabase.storage.from("post-media").remove(uploaded.map((u) => u.media.path));
