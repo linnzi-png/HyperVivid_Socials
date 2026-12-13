@@ -46,7 +46,12 @@ export async function addPostingTimes(raw: z.input<typeof slotsInput>): Promise<
       .update({ time_zone: timeZone })
       .eq("id", workspace.id)
       .is("time_zone", null);
-    if (zoneError) console.error("Setting the workspace time zone failed", zoneError);
+    // Stop here: saving times while the zone is unset would read them as UTC,
+    // not as the zone the page is showing.
+    if (zoneError) {
+      console.error("Setting the workspace time zone failed", zoneError);
+      return { ok: false, error: queueError(zoneError) };
+    }
   }
 
   const { error } = await supabase.from("posting_slots").upsert(
