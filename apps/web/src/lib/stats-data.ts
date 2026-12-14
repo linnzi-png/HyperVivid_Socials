@@ -6,7 +6,7 @@ import { getAdapter } from "@/lib/networks";
 import { loadTokens, storeTokens } from "@/lib/publishing/store";
 import { createAdminClient, type AdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
-import { STATS_POST_LIMIT, statsErrorText, syncAllowed, type AccountStat, type PostStat } from "./stats";
+import { STATS_MIN_GAP_MS, STATS_POST_LIMIT, statsErrorText, syncAllowed, type AccountStat, type PostStat } from "./stats";
 
 const REFRESH_MARGIN_MS = 2 * 60_000;
 
@@ -124,6 +124,32 @@ async function syncConnection(admin: AdminClient, key: CryptoKey, workspaceId: s
   if (statsError) throw new Error(`Saving account numbers: ${statsError.message}`);
 }
 
+/**
+ * Takes the turn to read one account, or returns false when another request
+ * took it first. The database decides in one statement, so two tabs opening
+ * the page together cannot both ask the network. The try is recorded before
+ * the network is asked, so a slow or failing read still counts.
+ */
+async function claim(admin: AdminClient, workspaceId: string, connectionId: string, hasRow: boolean, now: Date): Promise<boolean> {
+  if (!hasRow) {
+    const { error } = await admin
+      .from("connection_stats")
+      .insert({ connection_id: connectionId, workspace_id: workspaceId, attempted_at: now.toISOString() });
+    if (!error) return true;
+    // 23505: another request made the row a moment ago, so it has the turn.
+    if (error.code === "23505") return false;
+    throw new Error(`Recording the try: ${error.message}`);
+  }
+  const { data, error } = await admin
+    .from("connection_stats")
+    .update({ attempted_at: now.toISOString() })
+    .eq("connection_id", connectionId)
+    .lte("attempted_at", new Date(now.getTime() - STATS_MIN_GAP_MS).toISOString())
+    .select("connection_id");
+  if (error) throw new Error(`Recording the try: ${error.message}`);
+  return (data ?? []).length > 0;
+}
+
 export interface SyncSummary {
   updated: number;
   failed: number;
@@ -161,11 +187,10 @@ export async function syncStats(workspaceId: string): Promise<SyncSummary> {
       summary.waiting += 1;
       continue;
     }
-    // Recorded before the network is asked, so a slow or failing read still counts as a try.
-    const { error: claimError } = await admin
-      .from("connection_stats")
-      .upsert({ connection_id: conn.id, workspace_id: workspaceId, attempted_at: now.toISOString() });
-    if (claimError) throw new Error(`Recording the try: ${claimError.message}`);
+    if (!(await claim(admin, workspaceId, conn.id, attempted.has(conn.id), now))) {
+      summary.waiting += 1;
+      continue;
+    }
 
     try {
       key ??= await tokenKey();
