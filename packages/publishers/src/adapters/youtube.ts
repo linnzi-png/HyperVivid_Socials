@@ -31,6 +31,8 @@ import type {
   PublishRequest,
   PublishResult,
   PublisherAdapter,
+  PostMetrics,
+  RemotePost,
   ValidationIssue,
   Visibility,
 } from "../types";
@@ -42,7 +44,7 @@ import {
   fail,
   guard,
   isRecord,
-  notBuiltYet,
+  num,
   oauthForm,
   readJson,
   send,
@@ -65,6 +67,8 @@ const API = "https://www.googleapis.com/youtube/v3";
 const UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos";
 /** snippet.description is limited to 5000 bytes (not characters). */
 const MAX_DESCRIPTION_BYTES = 5000;
+/** Most ids one videos.list call takes, and most items one playlist page returns. */
+const VIDEO_PAGE = 50;
 
 const PRIVACY_FOR: Readonly<Record<Visibility, "public" | "unlisted" | "private" | undefined>> = {
   public: "public",
@@ -139,6 +143,98 @@ export function createYouTubeAdapter(config: OAuthAppConfig): PublisherAdapter {
     if (!response.ok) throw await apiError(response, what);
     const json = await readJson(response);
     return isRecord(json) ? json : {};
+  }
+
+  function metricsOf(item: Record<string, unknown>): PostMetrics | undefined {
+    const remotePostId = str(item.id);
+    if (remotePostId === undefined) return undefined;
+    const statistics = isRecord(item.statistics) ? item.statistics : {};
+    // A video with likes or comments hidden or turned off has no such count.
+    const views = num(statistics.viewCount);
+    const likes = num(statistics.likeCount);
+    const comments = num(statistics.commentCount);
+    return {
+      remotePostId,
+      fetchedAt: http.now(),
+      ...(views !== undefined ? { views } : {}),
+      ...(likes !== undefined ? { likes } : {}),
+      ...(comments !== undefined ? { comments } : {}),
+    };
+  }
+
+  async function videos(context: AdapterContext, ids: readonly string[], part: string): Promise<Record<string, unknown>[]> {
+    const found: Record<string, unknown>[] = [];
+    for (let i = 0; i < ids.length; i += VIDEO_PAGE) {
+      const query = new URLSearchParams({ part, id: ids.slice(i, i + VIDEO_PAGE).join(","), maxResults: String(VIDEO_PAGE) });
+      const body = await getJson(context, `${API}/videos?${query}`, "could not read video numbers");
+      if (Array.isArray(body.items)) found.push(...body.items.filter(isRecord));
+    }
+    return found;
+  }
+
+  async function listRecentPosts(context: AdapterContext, account: ConnectedAccount, limit: number): Promise<RemotePost[]> {
+    const channelQuery = new URLSearchParams({ part: "contentDetails", id: account.remoteId });
+    const channels = await getJson(context, `${API}/channels?${channelQuery}`, "could not read the channel");
+    const channel: unknown = Array.isArray(channels.items) ? channels.items[0] : undefined;
+    const details = isRecord(channel) && isRecord(channel.contentDetails) ? channel.contentDetails : {};
+    const playlists = isRecord(details.relatedPlaylists) ? details.relatedPlaylists : {};
+    const uploads = str(playlists.uploads);
+    if (uploads === undefined) return [];
+
+    // The uploads playlist is newest first.
+    const ids: string[] = [];
+    let pageToken: string | undefined;
+    while (ids.length < limit) {
+      const query = new URLSearchParams({
+        part: "contentDetails",
+        playlistId: uploads,
+        maxResults: String(Math.min(VIDEO_PAGE, limit - ids.length)),
+        ...(pageToken !== undefined ? { pageToken } : {}),
+      });
+      const response = await send(http, `${API}/playlistItems?${query}`, {
+        method: "GET",
+        headers: { Authorization: bearer(context.tokens), Accept: "application/json" },
+        ...(context.signal ? { signal: context.signal } : {}),
+      });
+      // A channel that has never uploaded has no uploads playlist yet.
+      if (response.status === 404) {
+        await response.body?.cancel().catch(() => undefined);
+        break;
+      }
+      if (!response.ok) throw await apiError(response, "could not list the channel's videos");
+      const json = await readJson(response);
+      const page = isRecord(json) ? json : {};
+      const items = Array.isArray(page.items) ? page.items.filter(isRecord) : [];
+      for (const item of items) {
+        const videoId = isRecord(item.contentDetails) ? str(item.contentDetails.videoId) : undefined;
+        if (videoId !== undefined) ids.push(videoId);
+      }
+      pageToken = str(page.nextPageToken);
+      if (pageToken === undefined || items.length === 0) break;
+    }
+
+    const posts: RemotePost[] = [];
+    for (const item of await videos(context, ids.slice(0, limit), "snippet,statistics")) {
+      const metrics = metricsOf(item);
+      if (!metrics) continue;
+      const snippet = isRecord(item.snippet) ? item.snippet : {};
+      const thumbnails = isRecord(snippet.thumbnails) ? snippet.thumbnails : {};
+      const thumb = isRecord(thumbnails.medium) ? thumbnails.medium : isRecord(thumbnails.default) ? thumbnails.default : {};
+      const title = str(snippet.title);
+      const thumbnailUrl = str(thumb.url);
+      const published = str(snippet.publishedAt);
+      const publishedAt = published !== undefined ? new Date(published) : undefined;
+      posts.push({
+        remotePostId: metrics.remotePostId,
+        url: `https://www.youtube.com/watch?v=${encodeURIComponent(metrics.remotePostId)}`,
+        metrics,
+        ...(title !== undefined ? { title } : {}),
+        ...(thumbnailUrl !== undefined ? { thumbnailUrl } : {}),
+        ...(publishedAt !== undefined && !Number.isNaN(publishedAt.getTime()) ? { publishedAt } : {}),
+      });
+    }
+    // videos.list does not promise the order asked for; put newest first again.
+    return posts.sort((a, b) => (b.publishedAt?.getTime() ?? 0) - (a.publishedAt?.getTime() ?? 0));
   }
 
   async function publish(context: AdapterContext, request: PublishRequest): Promise<PublishResult> {
@@ -377,7 +473,22 @@ export function createYouTubeAdapter(config: OAuthAppConfig): PublisherAdapter {
     validate,
     publish: (context, request) => guard("youtube", () => publish(context, request)),
     getPublishStatus: (context, id) => guard("youtube", () => getPublishStatus(context, id)),
-    fetchPostMetrics: () => notBuiltYet("youtube"),
-    fetchAccountMetrics: () => notBuiltYet("youtube"),
+    fetchPostMetrics: (context, remotePostIds) =>
+      guard("youtube", async () =>
+        (await videos(context, remotePostIds, "statistics")).map(metricsOf).filter((m): m is PostMetrics => m !== undefined),
+      ),
+
+    fetchAccountMetrics: (context, account) =>
+      guard("youtube", async () => {
+        const query = new URLSearchParams({ part: "statistics", id: account.remoteId });
+        const body = await getJson(context, `${API}/channels?${query}`, "could not read the channel");
+        const channel: unknown = Array.isArray(body.items) ? body.items[0] : undefined;
+        const statistics = isRecord(channel) && isRecord(channel.statistics) ? channel.statistics : {};
+        // A channel can hide its subscriber count; then there is no number to show.
+        const followers = statistics.hiddenSubscriberCount === true ? undefined : num(statistics.subscriberCount);
+        return { remoteAccountId: account.remoteId, fetchedAt: http.now(), ...(followers !== undefined ? { followers } : {}) };
+      }),
+
+    listRecentPosts: (context, account, limit) => guard("youtube", () => listRecentPosts(context, account, limit)),
   };
 }

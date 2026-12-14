@@ -151,6 +151,16 @@ export interface PostMetrics {
   readonly reach?: number;
 }
 
+/** A post that already exists on the network, with its numbers, whether or not we published it. */
+export interface RemotePost {
+  readonly remotePostId: string;
+  readonly title?: string;
+  readonly url?: string;
+  readonly thumbnailUrl?: string;
+  readonly publishedAt?: Date;
+  readonly metrics: PostMetrics;
+}
+
 export interface AccountMetrics {
   readonly remoteAccountId: string;
   readonly fetchedAt: Date;
@@ -193,6 +203,11 @@ export interface PublisherAdapter {
   // Stats
   fetchPostMetrics(context: AdapterContext, remotePostIds: readonly string[]): Promise<readonly PostMetrics[]>;
   fetchAccountMetrics(context: AdapterContext, account: ConnectedAccount): Promise<AccountMetrics>;
+  /**
+   * The account's newest posts, newest first, with their numbers. Only on
+   * networks whose API lists an account's own posts to an app like ours.
+   */
+  listRecentPosts?(context: AdapterContext, account: ConnectedAccount, limit: number): Promise<readonly RemotePost[]>;
 }
 
 export type ValidationCode =

@@ -16,6 +16,12 @@ function adapter(f: FakeFetch) {
   return createTikTokAdapter({ clientId: "ck", clientSecret: "cs", fetch: f.fetch, now: () => FIXED_NOW });
 }
 
+function listPosts(f: FakeFetch, limit: number) {
+  const list = adapter(f).listRecentPosts;
+  if (!list) throw new Error("this adapter cannot list posts");
+  return list(context, request().account, limit);
+}
+
 function request(overrides: Partial<PublishRequest> = {}, size = 1_000_000): PublishRequest {
   return {
     account: { network: "tiktok", kind: "personal", remoteId: "open-1", displayName: "Me" },
@@ -324,9 +330,77 @@ describe("TikTok status and errors", () => {
     expect((await rejection(adapter(f).publish(context, request()))).code).toBe("rate_limited");
   });
 
-  it("leaves stats for a later phase", async () => {
-    const error = await rejection(adapter(fakeFetch()).fetchPostMetrics(context, ["1"]));
-    expect(error.code).toBe("unknown");
-    expect(error.message).toBe("Not built yet");
+  it("lists the account's newest videos with their numbers, page by page", async () => {
+    const video = (id: string, views: number) => ({
+      id,
+      title: `Video ${id}`,
+      share_url: `https://www.tiktok.com/@me/video/${id}`,
+      cover_image_url: `https://cdn.test/${id}.jpg`,
+      create_time: 1_796_000_000,
+      view_count: views,
+      like_count: 5,
+      comment_count: 2,
+      share_count: 1,
+    });
+    const f = fakeFetch()
+      .on("POST", `${API}/video/list/`, () => json({ data: { videos: [video("1", 100), video("2", 50)], cursor: 111, has_more: true }, error: { code: "ok" } }), 1)
+      .on("POST", `${API}/video/list/`, () => json({ data: { videos: [video("3", 7)], cursor: 222, has_more: false }, error: { code: "ok" } }));
+    const posts = await listPosts(f, 30);
+
+    expect(posts.map((p) => p.remotePostId)).toEqual(["1", "2", "3"]);
+    expect(posts[0]).toEqual({
+      remotePostId: "1",
+      title: "Video 1",
+      url: "https://www.tiktok.com/@me/video/1",
+      thumbnailUrl: "https://cdn.test/1.jpg",
+      publishedAt: new Date(1_796_000_000_000),
+      metrics: { remotePostId: "1", fetchedAt: FIXED_NOW, views: 100, likes: 5, comments: 2, shares: 1 },
+    });
+    const calls = f.callsTo("POST", `${API}/video/list/`);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.url.searchParams.get("fields")).toContain("view_count");
+    expect(calls[0]?.json()).toEqual({ max_count: 20 });
+    expect(calls[1]?.json()).toEqual({ max_count: 20, cursor: 111 });
+  });
+
+  it("stops listing at the number of videos asked for", async () => {
+    const f = fakeFetch().on("POST", `${API}/video/list/`, (call) => {
+      const count = (call.json() as { max_count: number }).max_count;
+      const videos = Array.from({ length: count }, (_, i) => ({ id: `v${i}` }));
+      return json({ data: { videos, cursor: 1, has_more: true }, error: { code: "ok" } });
+    });
+    const posts = await listPosts(f, 5);
+    expect(posts).toHaveLength(5);
+    expect(f.callsTo("POST", `${API}/video/list/`)[0]?.json()).toEqual({ max_count: 5 });
+  });
+
+  it("reads numbers for given videos, twenty at a time", async () => {
+    const f = fakeFetch().on("POST", `${API}/video/query/`, (call) => {
+      const ids = (call.json() as { filters: { video_ids: string[] } }).filters.video_ids;
+      return json({ data: { videos: ids.map((id) => ({ id, view_count: 9 })) }, error: { code: "ok" } });
+    });
+    const ids = Array.from({ length: 25 }, (_, i) => String(i));
+    const metrics = await adapter(f).fetchPostMetrics(context, ids);
+    expect(metrics).toHaveLength(25);
+    expect(metrics[24]).toEqual({ remotePostId: "24", fetchedAt: FIXED_NOW, views: 9 });
+    const calls = f.callsTo("POST", `${API}/video/query/`);
+    expect(calls.map((c) => (c.json() as { filters: { video_ids: string[] } }).filters.video_ids.length)).toEqual([20, 5]);
+  });
+
+  it("reads the follower count", async () => {
+    const f = fakeFetch().on("GET", `${API}/user/info/`, () => json({ data: { user: { open_id: "open-1", follower_count: 321 } }, error: { code: "ok" } }));
+    expect(await adapter(f).fetchAccountMetrics(context, request().account)).toEqual({
+      remoteAccountId: "open-1",
+      fetchedAt: FIXED_NOW,
+      followers: 321,
+    });
+  });
+
+  it("reports a missing permission when listing videos", async () => {
+    const f = fakeFetch().on("POST", `${API}/video/list/`, () =>
+      json({ data: {}, error: { code: "scope_not_authorized", message: "no", log_id: "x" } }, { status: 401 }),
+    );
+    const error = await rejection(listPosts(f, 10));
+    expect(error.remoteCode).toBe("scope_not_authorized");
   });
 });

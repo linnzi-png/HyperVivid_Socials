@@ -219,6 +219,7 @@ export function CarouselMaker({
       // A full page load, not a client-side move: a Create page opened earlier is
       // kept by the browser with its old contents and would write those back
       // over the slides just handed to it.
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- the full load is the point, see above
       window.location.assign("/compose");
     } catch (cause) {
       // Don't leave pictures behind that no post will ever use.

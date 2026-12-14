@@ -36,6 +36,8 @@ import type {
   PublishRequest,
   PublishResult,
   PublisherAdapter,
+  PostMetrics,
+  RemotePost,
   ValidationIssue,
   Visibility,
 } from "../types";
@@ -47,7 +49,6 @@ import {
   fail,
   guard,
   isRecord,
-  notBuiltYet,
   num,
   oauthForm,
   readChunks,
@@ -82,6 +83,10 @@ const TIKTOK_VIDEO_TYPES = new Set(["video/mp4", "video/quicktime", "video/webm"
 const MAX_TITLE_UTF16 = 2200;
 const CHUNK_ATTEMPTS = 3;
 const STATUS_CHECK_AFTER_MS = 10_000;
+/** Most videos one list or query call may ask for. */
+const VIDEO_PAGE = 20;
+const METRIC_FIELDS = "id,like_count,comment_count,share_count,view_count";
+const VIDEO_FIELDS = `${METRIC_FIELDS},create_time,cover_image_url,share_url,title,video_description`;
 
 export type TikTokPrivacyLevel = "PUBLIC_TO_EVERYONE" | "MUTUAL_FOLLOW_FRIENDS" | "FOLLOWER_OF_CREATOR" | "SELF_ONLY";
 
@@ -204,6 +209,27 @@ function codeForFailReason(reason: string | undefined): PublisherErrorCode {
 export function createTikTokAdapter(config: OAuthAppConfig): PublisherAdapter {
   const http = createHttp("tiktok", config);
   const capabilities = CAPABILITIES.tiktok;
+
+  function videosOf(data: Record<string, unknown>): Record<string, unknown>[] {
+    return Array.isArray(data.videos) ? data.videos.filter(isRecord) : [];
+  }
+
+  function metricsOf(video: Record<string, unknown>): PostMetrics | undefined {
+    const remotePostId = str(video.id);
+    if (remotePostId === undefined) return undefined;
+    const views = num(video.view_count);
+    const likes = num(video.like_count);
+    const comments = num(video.comment_count);
+    const shares = num(video.share_count);
+    return {
+      remotePostId,
+      fetchedAt: http.now(),
+      ...(views !== undefined ? { views } : {}),
+      ...(likes !== undefined ? { likes } : {}),
+      ...(comments !== undefined ? { comments } : {}),
+      ...(shares !== undefined ? { shares } : {}),
+    };
+  }
 
   /** Calls a v2 JSON endpoint and returns `data`, mapping `error.code != "ok"` (even on HTTP 200). */
   async function api(
@@ -484,8 +510,62 @@ export function createTikTokAdapter(config: OAuthAppConfig): PublisherAdapter {
     validate,
     publish: (context, request) => guard("tiktok", () => publish(context, request)),
     getPublishStatus: (context, id) => guard("tiktok", () => getPublishStatus(context, id)),
-    fetchPostMetrics: () => notBuiltYet("tiktok"),
-    fetchAccountMetrics: () => notBuiltYet("tiktok"),
+    fetchPostMetrics: (context, remotePostIds) =>
+      guard("tiktok", async () => {
+        const found: PostMetrics[] = [];
+        for (let i = 0; i < remotePostIds.length; i += VIDEO_PAGE) {
+          const data = await api(context, "POST", `/video/query/?fields=${METRIC_FIELDS}`, {
+            filters: { video_ids: remotePostIds.slice(i, i + VIDEO_PAGE) },
+          });
+          for (const video of videosOf(data)) {
+            const metrics = metricsOf(video);
+            if (metrics) found.push(metrics);
+          }
+        }
+        return found;
+      }),
+
+    fetchAccountMetrics: (context, account) =>
+      guard("tiktok", async () => {
+        const data = await api(context, "GET", "/user/info/?fields=open_id,follower_count");
+        const user = isRecord(data.user) ? data.user : {};
+        const followers = num(user.follower_count);
+        return { remoteAccountId: account.remoteId, fetchedAt: http.now(), ...(followers !== undefined ? { followers } : {}) };
+      }),
+
+    // TikTok lists public videos only, newest first.
+    listRecentPosts: (context, _account, limit) =>
+      guard("tiktok", async () => {
+        const posts: RemotePost[] = [];
+        let cursor: number | undefined;
+        while (posts.length < limit) {
+          const data = await api(context, "POST", `/video/list/?fields=${VIDEO_FIELDS}`, {
+            max_count: Math.min(VIDEO_PAGE, limit - posts.length),
+            ...(cursor !== undefined ? { cursor } : {}),
+          });
+          const videos = videosOf(data);
+          for (const video of videos) {
+            const metrics = metricsOf(video);
+            if (!metrics) continue;
+            const title = str(video.title) ?? str(video.video_description);
+            const url = str(video.share_url);
+            const thumbnailUrl = str(video.cover_image_url);
+            const created = num(video.create_time);
+            posts.push({
+              remotePostId: metrics.remotePostId,
+              metrics,
+              ...(title !== undefined ? { title } : {}),
+              ...(url !== undefined ? { url } : {}),
+              ...(thumbnailUrl !== undefined ? { thumbnailUrl } : {}),
+              ...(created !== undefined ? { publishedAt: new Date(created * 1000) } : {}),
+            });
+          }
+          const next = num(data.cursor);
+          if (data.has_more !== true || next === undefined || videos.length === 0) break;
+          cursor = next;
+        }
+        return posts.slice(0, limit);
+      }),
   };
 }
 
