@@ -283,6 +283,11 @@ export default function PrivacyPage() {
         </li>
         <li>We do not use your content or social account data to train AI models.</li>
         <li>
+          When you use competitor research on a campaign, we send the campaign&apos;s name, goal and
+          subject, and the titles and public numbers of the videos found, to our AI text provider
+          so it can suggest searches and post ideas. We do not send the other channels&apos; names.
+        </li>
+        <li>
           AI output can be wrong or unexpected. Review it before you publish; you decide what gets
           posted.
         </li>

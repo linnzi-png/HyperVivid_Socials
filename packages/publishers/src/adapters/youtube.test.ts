@@ -303,3 +303,75 @@ describe("YouTube status and errors", () => {
     });
   });
 });
+
+describe("YouTube public search", () => {
+  const API = "https://www.googleapis.com/youtube/v3";
+  function search(f: FakeFetch, limit = 25) {
+    const run = adapter(f).searchPosts;
+    if (!run) throw new Error("this adapter cannot search");
+    return run(context, { terms: "resume tips", publishedAfter: new Date("2026-11-17T00:00:00Z"), limit });
+  }
+
+  it("finds recent videos, most viewed first, with each channel's subscribers", async () => {
+    const f = fakeFetch()
+      .on("GET", `${API}/search`, () =>
+        json({ items: [{ id: { kind: "youtube#video", videoId: "v1" } }, { id: { videoId: "v2" } }, { id: { videoId: "v1" } }, { id: { channelId: "UCx" } }] }),
+      )
+      .on("GET", `${API}/videos`, () =>
+        json({
+          items: [
+            { id: "v1", snippet: { title: "Small", channelId: "UCa", channelTitle: "A", publishedAt: "2026-12-01T10:00:00Z" }, statistics: { viewCount: "500" } },
+            { id: "v2", snippet: { title: "Big", channelId: "UCb", channelTitle: "B", publishedAt: "2026-12-05T10:00:00Z" }, statistics: { viewCount: "90000", likeCount: "700" } },
+          ],
+        }),
+      )
+      .on("GET", `${API}/channels`, () =>
+        json({ items: [{ id: "UCa", statistics: { subscriberCount: "1000" } }, { id: "UCb", statistics: { subscriberCount: "5", hiddenSubscriberCount: true } }] }),
+      );
+    const posts = await search(f);
+
+    expect(posts).toEqual([
+      {
+        remotePostId: "v2",
+        title: "Big",
+        url: "https://www.youtube.com/watch?v=v2",
+        publishedAt: new Date("2026-12-05T10:00:00Z"),
+        metrics: { remotePostId: "v2", fetchedAt: FIXED_NOW, views: 90000, likes: 700 },
+        authorId: "UCb",
+        authorName: "B",
+      },
+      {
+        remotePostId: "v1",
+        title: "Small",
+        url: "https://www.youtube.com/watch?v=v1",
+        publishedAt: new Date("2026-12-01T10:00:00Z"),
+        metrics: { remotePostId: "v1", fetchedAt: FIXED_NOW, views: 500 },
+        authorId: "UCa",
+        authorName: "A",
+        authorFollowers: 1000,
+      },
+    ]);
+    const asked = f.callsTo("GET", `${API}/search`);
+    expect(asked).toHaveLength(1);
+    const params = asked[0]?.url.searchParams;
+    expect(params?.get("q")).toBe("resume tips");
+    expect(params?.get("type")).toBe("video");
+    expect(params?.get("order")).toBe("viewCount");
+    expect(params?.get("publishedAfter")).toBe("2026-11-17T00:00:00.000Z");
+    expect(params?.get("maxResults")).toBe("25");
+    expect(f.callsTo("GET", `${API}/videos`)[0]?.url.searchParams.get("id")).toBe("v1,v2");
+    expect(f.callsTo("GET", `${API}/channels`)[0]?.url.searchParams.get("id")).toBe("UCa,UCb");
+  });
+
+  it("asks for at most 50 results and stops after an empty search", async () => {
+    const f = fakeFetch().on("GET", `${API}/search`, () => json({ items: [] }));
+    expect(await search(f, 400)).toEqual([]);
+    expect(f.callsTo("GET", `${API}/search`)[0]?.url.searchParams.get("maxResults")).toBe("50");
+    expect(f.callsTo("GET", `${API}/videos`)).toHaveLength(0);
+  });
+
+  it("reports a used-up quota as rate limited", async () => {
+    const f = fakeFetch().on("GET", `${API}/search`, () => googleError(403, "quotaExceeded"));
+    expect((await rejection(search(f))).code).toBe("rate_limited");
+  });
+});

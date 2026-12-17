@@ -22,7 +22,7 @@ export const site = {
   /** One inbox for privacy, deletion, legal and support requests. */
   contactEmail: "amplivid@hypervividstudios.com",
   /** Date shown as "Effective" and "Last updated" on every legal page. */
-  legalEffectiveDate: "November 17, 2026",
+  legalEffectiveDate: "December 17, 2026",
 } as const;
 
 export const routes = {
