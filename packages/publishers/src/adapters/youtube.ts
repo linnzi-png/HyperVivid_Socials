@@ -7,6 +7,7 @@
  * - https://developers.google.com/youtube/v3/guides/using_resumable_upload_protocol
  * - https://developers.google.com/youtube/v3/docs/videos/insert
  * - https://developers.google.com/youtube/v3/docs/channels/list
+ * - https://developers.google.com/youtube/v3/docs/commentThreads/list (checked 2026-12-17)
  *
  * Notes from the docs that shape this file:
  * - access_type=offline + prompt=consent so Google returns a refresh token
@@ -32,6 +33,7 @@ import type {
   PublishResult,
   PublisherAdapter,
   PostMetrics,
+  RemoteComment,
   RemotePost,
   ValidationIssue,
   Visibility,
@@ -54,10 +56,18 @@ import {
   type OAuthAppConfig,
 } from "./shared";
 
+/**
+ * commentThreads.list accepts only this scope with OAuth. It is broader than
+ * reading (it also allows managing the channel), and we use it only to read
+ * comments.
+ */
+export const YOUTUBE_COMMENTS_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl";
+
 export const YOUTUBE_SCOPES = [
   "https://www.googleapis.com/auth/youtube.upload",
   "https://www.googleapis.com/auth/youtube.readonly",
   "https://www.googleapis.com/auth/yt-analytics.readonly",
+  YOUTUBE_COMMENTS_SCOPE,
 ] as const;
 
 const AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -69,6 +79,8 @@ const UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos";
 const MAX_DESCRIPTION_BYTES = 5000;
 /** Most ids one videos.list call takes, and most items one playlist page returns. */
 const VIDEO_PAGE = 50;
+/** Most comment threads one commentThreads.list call returns. */
+const COMMENT_PAGE = 100;
 
 const PRIVACY_FOR: Readonly<Record<Visibility, "public" | "unlisted" | "private" | undefined>> = {
   public: "public",
@@ -345,6 +357,63 @@ export function createYouTubeAdapter(config: OAuthAppConfig): PublisherAdapter {
     };
   }
 
+  async function listRecentComments(context: AdapterContext, account: ConnectedAccount, limit: number): Promise<RemoteComment[]> {
+    const found: RemoteComment[] = [];
+    let pageToken: string | undefined;
+    let asked = 0;
+    // The creator's own comments are skipped, so a page can add fewer than it holds; `asked` keeps that from looping.
+    while (found.length < limit && asked < limit) {
+      const size = Math.min(COMMENT_PAGE, limit - asked);
+      const query = new URLSearchParams({
+        part: "snippet",
+        allThreadsRelatedToChannelId: account.remoteId,
+        order: "time",
+        textFormat: "plainText",
+        maxResults: String(size),
+        ...(pageToken !== undefined ? { pageToken } : {}),
+      });
+      const response = await send(http, `${API}/commentThreads?${query}`, {
+        method: "GET",
+        headers: { Authorization: bearer(context.tokens), Accept: "application/json" },
+        ...(context.signal ? { signal: context.signal } : {}),
+      });
+      if (!response.ok) {
+        const error = await apiError(response, "could not read comments");
+        // A channel with comments turned off has nothing to read; that is not a failure.
+        if (error.remoteCode === "commentsDisabled") break;
+        throw error;
+      }
+      const json = await readJson(response);
+      const body = isRecord(json) ? json : {};
+      asked += size;
+      for (const item of Array.isArray(body.items) ? body.items : []) {
+        if (!isRecord(item) || !isRecord(item.snippet)) continue;
+        const top = item.snippet.topLevelComment;
+        if (!isRecord(top) || !isRecord(top.snippet)) continue;
+        const id = str(top.id);
+        const text = str(top.snippet.textDisplay)?.trim();
+        if (id === undefined || !text) continue;
+        const author = isRecord(top.snippet.authorChannelId) ? str(top.snippet.authorChannelId.value) : undefined;
+        if (author === account.remoteId) continue;
+        const remotePostId = str(item.snippet.videoId);
+        const likes = num(top.snippet.likeCount);
+        const published = str(top.snippet.publishedAt);
+        const publishedAt = published !== undefined ? new Date(published) : undefined;
+        found.push({
+          remoteCommentId: id,
+          text,
+          ...(remotePostId !== undefined ? { remotePostId } : {}),
+          ...(likes !== undefined ? { likes } : {}),
+          ...(publishedAt !== undefined && !Number.isNaN(publishedAt.getTime()) ? { publishedAt } : {}),
+        });
+        if (found.length >= limit) break;
+      }
+      pageToken = str(body.nextPageToken);
+      if (pageToken === undefined) break;
+    }
+    return found;
+  }
+
   function validate(request: PublishRequest): ValidationIssue[] {
     const issues: ValidationIssue[] = [];
     if (new TextEncoder().encode(request.caption).length > MAX_DESCRIPTION_BYTES) {
@@ -490,5 +559,7 @@ export function createYouTubeAdapter(config: OAuthAppConfig): PublisherAdapter {
       }),
 
     listRecentPosts: (context, account, limit) => guard("youtube", () => listRecentPosts(context, account, limit)),
+    commentsScope: YOUTUBE_COMMENTS_SCOPE,
+    listRecentComments: (context, account, limit) => guard("youtube", () => listRecentComments(context, account, limit)),
   };
 }

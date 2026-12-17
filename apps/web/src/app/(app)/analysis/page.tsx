@@ -5,15 +5,42 @@ import { NETWORK_LABELS } from "@hypervivid/core";
 import { ui } from "@/components/app/ui";
 import { requireWorkspace } from "@/lib/auth";
 import { listConnections } from "@/lib/posts";
-import { formatCount, formatRate, mostViewed, summarizeAccount, syncIsStale, type AccountStat, type PostStat } from "@/lib/stats";
+import { getTimeZone } from "@/lib/queue-data";
+import {
+  formatCount,
+  formatRate,
+  mostViewed,
+  newestComments,
+  summarizeAccount,
+  syncIsStale,
+  type AccountStat,
+  type CommentStat,
+  type PostStat,
+} from "@/lib/stats";
 import { loadStats, statsReady } from "@/lib/stats-data";
 import { RefreshNumbers } from "./refresh";
 
 export const metadata: Metadata = { title: "Analysis" };
 
 const TOP_POSTS = 10;
-const day = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-const moment = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "UTC", timeZoneName: "short" });
+const SHOWN_COMMENTS = 5;
+
+interface Formats {
+  day: Intl.DateTimeFormat;
+  moment: Intl.DateTimeFormat;
+}
+
+/** Dates in the creator's own time zone; UTC until they have set one. */
+function formats(timeZone: string | null): Formats {
+  const zone = timeZone ?? "UTC";
+  return {
+    day: new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: zone }),
+    moment: new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: zone, timeZoneName: "short" }),
+  };
+}
+
+/** TikTok and YouTube posts can have no caption or title at all. */
+const NO_TITLE = "No caption";
 
 function Tile({ label, value }: { label: string; value: string }) {
   return (
@@ -24,7 +51,134 @@ function Tile({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Account({ name, network, posts, stat }: { name: string; network: string; posts: PostStat[]; stat: AccountStat | undefined }) {
+function Comments({
+  network,
+  access,
+  comments,
+  stat,
+  day,
+}: {
+  network: string;
+  access: "yes" | "reconnect";
+  comments: CommentStat[];
+  stat: AccountStat | undefined;
+  day: Intl.DateTimeFormat;
+}) {
+  const heading = <h3 className="mb-2 mt-6 font-semibold text-ink">What people are saying</h3>;
+  if (access === "reconnect") {
+    return (
+      <>
+        {heading}
+        <p className={ui.note}>
+          To read your comments, {network} asks you to give Amplivid one more permission. Open{" "}
+          <Link href="/accounts" className="underline">Accounts</Link> and connect this account again. Amplivid only reads your comments; it never
+          posts, replies or deletes anything with this permission.
+        </p>
+      </>
+    );
+  }
+  if (!stat?.commentsReadAt) {
+    return (
+      <>
+        {heading}
+        <p className="text-sm text-muted">Your comments will show here the next time the numbers update.</p>
+      </>
+    );
+  }
+  if (comments.length === 0) {
+    return (
+      <>
+        {heading}
+        <p className="text-sm text-muted">No one has commented on this account&apos;s posts yet.</p>
+      </>
+    );
+  }
+  const summary = stat.commentsSummary;
+  const shown = newestComments(comments).slice(0, SHOWN_COMMENTS);
+  return (
+    <>
+      {heading}
+      {summary ? (
+        <div className="mb-4 space-y-3 text-sm text-body">
+          <p>{summary.overview}</p>
+          {summary.themes.length > 0 ? (
+            <ul className="list-disc space-y-1 pl-5">
+              {summary.themes.map((theme) => (
+                <li key={theme.title}>
+                  <span className="font-semibold text-ink">{theme.title}</span>
+                  {theme.detail ? `: ${theme.detail}` : ""}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {summary.questions.length > 0 ? (
+            <div>
+              <p className="font-semibold text-ink">Questions people asked</p>
+              <ul className="list-disc space-y-1 pl-5">
+                {summary.questions.map((question) => <li key={question}>{question}</li>)}
+              </ul>
+            </div>
+          ) : null}
+          {summary.ideas.length > 0 ? (
+            <div>
+              <p className="font-semibold text-ink">Ideas for your next posts</p>
+              <ul className="list-disc space-y-1 pl-5">
+                {summary.ideas.map((idea) => <li key={idea}>{idea}</li>)}
+              </ul>
+            </div>
+          ) : null}
+          <p className="text-muted">Written by AI from your {comments.length === 1 ? "newest comment" : `${comments.length} newest comments`}. It can be wrong.</p>
+        </div>
+      ) : null}
+      <p className="mb-2 text-sm font-semibold text-ink">Newest comments</p>
+      <ul className="space-y-2">
+        {shown.map((c) => (
+          <li key={c.id} className="rounded-xl border border-line bg-sunken px-4 py-3 text-sm">
+            <p className="whitespace-pre-line break-words text-ink">{c.body.length > 500 ? `${c.body.slice(0, 500)}…` : c.body}</p>
+            <p className="mt-1 text-muted">
+              {c.publishedAt ? day.format(new Date(c.publishedAt)) : "Date unknown"}
+              {c.likes ? ` · ${formatCount(c.likes)} ${c.likes === 1 ? "like" : "likes"}` : ""}
+              {c.postTitle ? (
+                <>
+                  {" · on "}
+                  {c.postUrl ? (
+                    <a href={c.postUrl} target="_blank" rel="noopener noreferrer" className="underline decoration-line-strong underline-offset-2 hover:text-cyan">
+                      {c.postTitle}
+                    </a>
+                  ) : (
+                    c.postTitle
+                  )}
+                </>
+              ) : null}
+            </p>
+          </li>
+        ))}
+      </ul>
+      {comments.length > shown.length ? (
+        <p className="mt-2 text-sm text-muted">Showing the newest {shown.length} of {comments.length} comments Amplivid has read.</p>
+      ) : null}
+    </>
+  );
+}
+
+function Account({
+  name,
+  network,
+  posts,
+  stat,
+  comments,
+  commentsAccess,
+  dates,
+}: {
+  name: string;
+  network: string;
+  posts: PostStat[];
+  stat: AccountStat | undefined;
+  comments: CommentStat[];
+  commentsAccess: "yes" | "reconnect" | "no";
+  dates: Formats;
+}) {
+  const { day, moment } = dates;
   const summary = summarizeAccount(posts);
   const top = mostViewed(posts).slice(0, TOP_POSTS);
   return (
@@ -58,7 +212,7 @@ function Account({ name, network, posts, stat }: { name: string; network: string
           </p>
           {summary.best && summary.bestVsRest !== null && summary.bestVsRest >= 1.5 ? (
             <p className={`${ui.note} mb-4`}>
-              Your best post, &quot;{summary.best.title ?? "Untitled"}&quot;, got {formatCount(summary.best.views)} views. That is{" "}
+              Your best post, {summary.best.title ? <>&quot;{summary.best.title}&quot;</> : `from ${summary.best.publishedAt ? day.format(new Date(summary.best.publishedAt)) : "an unknown date"}`}, got {formatCount(summary.best.views)} views. That is{" "}
               {Math.round(summary.bestVsRest * 10) / 10} times what your other posts usually get, so it is the one to learn from.
             </p>
           ) : null}
@@ -81,10 +235,10 @@ function Account({ name, network, posts, stat }: { name: string; network: string
                     <th scope="row" className="max-w-64 truncate py-2 pr-3 font-normal text-ink">
                       {p.url ? (
                         <a href={p.url} target="_blank" rel="noopener noreferrer" className="underline decoration-line-strong underline-offset-2 hover:text-cyan">
-                          {p.title ?? "Untitled"}
+                          {p.title ?? NO_TITLE}
                         </a>
                       ) : (
-                        (p.title ?? "Untitled")
+                        (p.title ?? NO_TITLE)
                       )}
                     </th>
                     <td className="whitespace-nowrap px-3 py-2 text-body">{p.publishedAt ? day.format(new Date(p.publishedAt)) : "–"}</td>
@@ -99,13 +253,17 @@ function Account({ name, network, posts, stat }: { name: string; network: string
           </div>
         </>
       )}
+      {commentsAccess !== "no" && (stat?.syncedAt || commentsAccess === "reconnect") ? (
+        <Comments network={network} access={commentsAccess} comments={comments} stat={stat} day={day} />
+      ) : null}
     </>
   );
 }
 
 async function Analysis() {
   const { workspace } = await requireWorkspace();
-  const [connections, stats] = await Promise.all([listConnections(workspace.id), loadStats(workspace.id)]);
+  const [connections, stats, timeZone] = await Promise.all([listConnections(workspace.id), loadStats(workspace.id), getTimeZone(workspace.id)]);
+  const dates = formats(timeZone);
 
   if (connections.length === 0) {
     return (
@@ -136,6 +294,9 @@ async function Analysis() {
             network={NETWORK_LABELS[c.network]}
             posts={stats.posts.filter((p) => p.connectionId === c.id)}
             stat={stats.accounts.get(c.id)}
+            comments={stats.comments.filter((comment) => comment.connectionId === c.id)}
+            commentsAccess={c.status === "active" ? (stats.commentsAccess.get(c.id) ?? "no") : "no"}
+            dates={dates}
           />
         </section>
       ))}
@@ -165,7 +326,7 @@ export default function AnalysisPage() {
       <h1 className={`${ui.h1} mb-2`}>Analysis</h1>
       <p className="mb-6 text-muted">
         How the newest posts on each connected account are doing, including posts you didn&apos;t make in Amplivid. TikTok only shares numbers for
-        public videos.
+        public videos, and only YouTube lets Amplivid read what people comment.
       </p>
       <Suspense fallback={<p className="text-muted">Loading your numbers…</p>}>
         <Analysis />

@@ -161,6 +161,16 @@ export interface RemotePost {
   readonly metrics: PostMetrics;
 }
 
+/** A comment someone left on one of the account's posts. The author is left out on purpose: we only need what was said. */
+export interface RemoteComment {
+  readonly remoteCommentId: string;
+  /** The post it was left on, when the network says. */
+  readonly remotePostId?: string;
+  readonly text: string;
+  readonly likes?: number;
+  readonly publishedAt?: Date;
+}
+
 export interface AccountMetrics {
   readonly remoteAccountId: string;
   readonly fetchedAt: Date;
@@ -208,6 +218,14 @@ export interface PublisherAdapter {
    * networks whose API lists an account's own posts to an app like ours.
    */
   listRecentPosts?(context: AdapterContext, account: ConnectedAccount, limit: number): Promise<readonly RemotePost[]>;
+
+  /**
+   * The newest comments other people left on the account's posts, newest
+   * first. Only on networks whose API gives comment text to an app like ours.
+   */
+  listRecentComments?(context: AdapterContext, account: ConnectedAccount, limit: number): Promise<readonly RemoteComment[]>;
+  /** The permission the connection must hold before listRecentComments can work. */
+  readonly commentsScope?: string;
 }
 
 export type ValidationCode =

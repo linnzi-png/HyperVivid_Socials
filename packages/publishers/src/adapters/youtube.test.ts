@@ -18,6 +18,12 @@ function listPosts(f: FakeFetch, limit: number) {
   return list(context, request().account, limit);
 }
 
+function listComments(f: FakeFetch, limit: number) {
+  const list = adapter(f).listRecentComments;
+  if (!list) throw new Error("this adapter cannot list comments");
+  return list(context, request().account, limit);
+}
+
 function request(overrides: Partial<PublishRequest> = {}): PublishRequest {
   return {
     account: { network: "youtube", kind: "channel", remoteId: "UC1", displayName: "Ch" },
@@ -52,7 +58,7 @@ describe("YouTube auth", () => {
     const url = adapter(fakeFetch()).getAuthorizationUrl({ redirectUri: "https://app.test/cb", state: "s1", codeChallenge: challenge });
     expect(url.origin + url.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
     expect(url.searchParams.get("scope")).toBe(
-      "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/yt-analytics.readonly",
+      "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/yt-analytics.readonly https://www.googleapis.com/auth/youtube.force-ssl",
     );
     expect(url.searchParams.get("access_type")).toBe("offline");
     expect(url.searchParams.get("prompt")).toBe("consent");
@@ -300,6 +306,64 @@ describe("YouTube status and errors", () => {
     it("says the sign-in expired on a 401", async () => {
       const f = fakeFetch().on("GET", `${API}/channels`, () => googleError(401, "authError"));
       expect((await rejection(listPosts(f, 30))).code).toBe("auth_expired");
+    });
+  });
+
+  describe("comments", () => {
+    const THREADS = "https://www.googleapis.com/youtube/v3/commentThreads";
+    const thread = (id: string, text: string, extra: Record<string, unknown> = {}, videoId: string | null = "vid1") => ({
+      id: `t-${id}`,
+      snippet: { ...(videoId ? { videoId } : {}), topLevelComment: { id, snippet: { textDisplay: text, ...extra } } },
+    });
+
+    it("names the permission comments need", () => {
+      expect(adapter(fakeFetch()).commentsScope).toBe("https://www.googleapis.com/auth/youtube.force-ssl");
+    });
+
+    it("lists other people's newest comments as plain text, without who wrote them", async () => {
+      const f = fakeFetch().on("GET", THREADS, () =>
+        json({
+          items: [
+            thread("c1", " Love this! ", { likeCount: 3, publishedAt: "2026-12-10T08:00:00Z", authorDisplayName: "Sam", authorChannelId: { value: "UC9" } }),
+            thread("c2", "Thanks all", { authorChannelId: { value: "UC1" } }),
+            thread("c3", "   "),
+            thread("c4", "On the channel page", { publishedAt: "not a date" }, null),
+            { id: "broken" },
+          ],
+        }),
+      );
+      expect(await listComments(f, 50)).toEqual([
+        { remoteCommentId: "c1", text: "Love this!", remotePostId: "vid1", likes: 3, publishedAt: new Date("2026-12-10T08:00:00Z") },
+        { remoteCommentId: "c4", text: "On the channel page" },
+      ]);
+      const query = f.callsTo("GET", THREADS)[0]?.url.searchParams;
+      expect(query?.get("allThreadsRelatedToChannelId")).toBe("UC1");
+      expect(query?.get("part")).toBe("snippet");
+      expect(query?.get("order")).toBe("time");
+      expect(query?.get("textFormat")).toBe("plainText");
+      expect(query?.get("maxResults")).toBe("50");
+    });
+
+    it("follows pages until it has enough, and never asks for more than the limit", async () => {
+      const f = fakeFetch()
+        .on("GET", THREADS, () => json({ items: Array.from({ length: 100 }, (_, i) => thread(`a${i}`, `first ${i}`)), nextPageToken: "p2" }), 1)
+        .on("GET", THREADS, () => json({ items: Array.from({ length: 20 }, (_, i) => thread(`b${i}`, `second ${i}`)), nextPageToken: "p3" }));
+      const comments = await listComments(f, 120);
+      expect(comments).toHaveLength(120);
+      const calls = f.callsTo("GET", THREADS);
+      expect(calls).toHaveLength(2);
+      expect(calls[1]?.url.searchParams.get("pageToken")).toBe("p2");
+      expect(calls[1]?.url.searchParams.get("maxResults")).toBe("20");
+    });
+
+    it("gives an empty list when the channel has comments turned off", async () => {
+      const f = fakeFetch().on("GET", THREADS, () => googleError(403, "commentsDisabled"));
+      expect(await listComments(f, 50)).toEqual([]);
+    });
+
+    it("says the permission is missing when Google refuses for that reason", async () => {
+      const f = fakeFetch().on("GET", THREADS, () => googleError(403, "insufficientPermissions"));
+      expect((await rejection(listComments(f, 50))).code).toBe("permission_missing");
     });
   });
 });

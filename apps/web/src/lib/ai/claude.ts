@@ -3,6 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import type { Slide } from "../carousel";
 import { buildCarouselPrompt, carouselOutput, cleanCarousel, type CarouselRequest } from "./carousel";
+import { buildCommentsPrompt, cleanCommentsSummary, commentsOutput, type CommentForSummary, type CommentsSummary } from "./comments";
 import { buildCaptionPrompt, captionLimit, captionOptions, cleanOptions, type CaptionRequest } from "./captions";
 
 /** AI writing is offered only when the server has an Anthropic API key. */
@@ -45,4 +46,24 @@ export async function writeCarousel(request: CarouselRequest): Promise<CarouselR
   if (response.stop_reason === "refusal") return { ok: false, reason: "refused" };
   const cleaned = response.parsed_output ? cleanCarousel(response.parsed_output) : null;
   return cleaned ? { ok: true, ...cleaned } : { ok: false, reason: "empty" };
+}
+
+export type CommentsResult = { ok: true; summary: CommentsSummary } | { ok: false; reason: "refused" | "empty" };
+
+/** Asks Claude what a creator's audience is saying in their comments. Throws on network and API errors. */
+export async function summarizeComments(network: string, comments: readonly CommentForSummary[]): Promise<CommentsResult> {
+  // One try and a short wait: this runs while the creator waits for their numbers, and an old summary is fine to keep.
+  const client = new Anthropic({ maxRetries: 0, timeout: 30_000 });
+  const { system, user, used } = buildCommentsPrompt(network, comments);
+  if (used === 0) return { ok: false, reason: "empty" };
+  const response = await client.messages.parse({
+    model: process.env.AI_WRITING_MODEL || "claude-sonnet-5-5",
+    max_tokens: 3000,
+    system,
+    messages: [{ role: "user", content: user }],
+    output_config: { effort: "low", format: zodOutputFormat(commentsOutput) },
+  });
+  if (response.stop_reason === "refusal") return { ok: false, reason: "refused" };
+  const summary = cleanCommentsSummary(response.parsed_output);
+  return summary ? { ok: true, summary } : { ok: false, reason: "empty" };
 }
