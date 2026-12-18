@@ -18,3 +18,7 @@ alter table public.posts
 
 comment on column public.posts.tiktok_sound is
   'TikTok Commercial Music Library clip picked for this post: {id (song_clip_id), name, artist}. Null for none.';
+
+-- Writes to posts are granted column by column. A sound is set when the post
+-- is created and not changed afterwards, so insert is all that is needed.
+grant insert (tiktok_sound) on public.posts to authenticated;
