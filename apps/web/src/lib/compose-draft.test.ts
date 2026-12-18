@@ -125,4 +125,18 @@ describe("addToDraft", () => {
     const kept = JSON.stringify(addToDraft(null, made, ["a1"]));
     expect(parseComposeDraft(kept, known)?.ideaId).toBe(idea);
   });
+
+  it("carries a TikTok sound with the video it was picked for, through being kept and read back", () => {
+    const sound = { id: "7584037896080918529", name: "Sunny Side", artist: "The Examples" };
+    const kept = JSON.stringify(addToDraft(null, { ...made, tiktokSound: sound }, ["a1"]));
+    expect(parseComposeDraft(kept, known)?.tiktokSound).toEqual(sound);
+    // A kept post with no files yet takes the sound of the video handed to it.
+    expect(addToDraft(draft({ uploads: [] }), { ...made, tiktokSound: sound }, ["a1"]).tiktokSound).toEqual(sound);
+  });
+
+  it("does not put a new video's sound on a kept post that already has files", () => {
+    const image = { key: "k0", name: "Photo.jpg", media: { path: "ws1/uploads/k0.jpg", kind: "image" as const, mimeType: "image/jpeg", sizeBytes: 5 } };
+    const sound = { id: "22", name: "Second", artist: "" };
+    expect(addToDraft(draft({ uploads: [image] }), { ...made, tiktokSound: sound }, ["a1"]).tiktokSound).toBeUndefined();
+  });
 });

@@ -38,7 +38,7 @@ export interface ClaimedTarget {
 }
 
 export interface PublishJob {
-  post: { caption: string; title: string | null; format: PostFormat; visibility: Visibility };
+  post: { caption: string; title: string | null; format: PostFormat; visibility: Visibility; tiktokSoundId?: string | null };
   media: MediaAsset[];
   account: (ConnectedAccount & { connectionId: string }) | null;
   tokens: AuthTokens | null;
@@ -197,6 +197,8 @@ async function publishTarget(deps: WorkerDeps, target: ClaimedTarget, now: () =>
     media: job.media,
     visibility: job.post.visibility,
     idempotencyKey: target.idempotencyKey,
+    // The sound is a TikTok one. No other network is told about it.
+    ...(target.network === "tiktok" && job.post.tiktokSoundId ? { options: { musicSoundId: job.post.tiktokSoundId } } : {}),
   };
   const issues = [...validatePost(adapter.capabilities, request), ...(adapter.validate?.(request) ?? [])];
   if (issues.length > 0) {
