@@ -171,6 +171,24 @@ export interface RemoteComment {
   readonly publishedAt?: Date;
 }
 
+/** A public post by someone else, found by searching the network. */
+export interface FoundPost extends RemotePost {
+  /** The network's id for the account that posted it. */
+  readonly authorId: string;
+  readonly authorName?: string;
+  /** Left out when the account hides its follower count. */
+  readonly authorFollowers?: number;
+}
+
+export interface PostSearch {
+  /** What to look for, in plain words. */
+  readonly terms: string;
+  /** Only posts published after this moment. */
+  readonly publishedAfter: Date;
+  /** The most posts to return (and the most the network is asked for). */
+  readonly limit: number;
+}
+
 export interface AccountMetrics {
   readonly remoteAccountId: string;
   readonly fetchedAt: Date;
@@ -226,6 +244,13 @@ export interface PublisherAdapter {
   listRecentComments?(context: AdapterContext, account: ConnectedAccount, limit: number): Promise<readonly RemoteComment[]>;
   /** The permission the connection must hold before listRecentComments can work. */
   readonly commentsScope?: string;
+
+  /**
+   * Public posts by other accounts that match the search, most viewed first.
+   * Only on networks whose own API offers a public search. Each call can use a
+   * scarce search quota, so callers ration it.
+   */
+  searchPosts?(context: AdapterContext, search: PostSearch): Promise<readonly FoundPost[]>;
 }
 
 export type ValidationCode =

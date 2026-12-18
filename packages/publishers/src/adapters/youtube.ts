@@ -8,6 +8,9 @@
  * - https://developers.google.com/youtube/v3/docs/videos/insert
  * - https://developers.google.com/youtube/v3/docs/channels/list
  * - https://developers.google.com/youtube/v3/docs/commentThreads/list (checked 2026-12-17)
+ * - https://developers.google.com/youtube/v3/docs/search/list and
+ *   .../determine_quota_cost (checked 2026-12-17): a project gets 100
+ *   search.list calls a day by default, apart from the shared quota.
  *
  * Notes from the docs that shape this file:
  * - access_type=offline + prompt=consent so Google returns a refresh token
@@ -29,6 +32,8 @@ import type {
   AdapterContext,
   AuthTokens,
   ConnectedAccount,
+  FoundPost,
+  PostSearch,
   PublishRequest,
   PublishResult,
   PublisherAdapter,
@@ -184,6 +189,84 @@ export function createYouTubeAdapter(config: OAuthAppConfig): PublisherAdapter {
     return found;
   }
 
+  function postOf(item: Record<string, unknown>): RemotePost | undefined {
+    const metrics = metricsOf(item);
+    if (!metrics) return undefined;
+    const snippet = isRecord(item.snippet) ? item.snippet : {};
+    const thumbnails = isRecord(snippet.thumbnails) ? snippet.thumbnails : {};
+    const thumb = isRecord(thumbnails.medium) ? thumbnails.medium : isRecord(thumbnails.default) ? thumbnails.default : {};
+    const title = str(snippet.title);
+    const thumbnailUrl = str(thumb.url);
+    const published = str(snippet.publishedAt);
+    const publishedAt = published !== undefined ? new Date(published) : undefined;
+    return {
+      remotePostId: metrics.remotePostId,
+      url: `https://www.youtube.com/watch?v=${encodeURIComponent(metrics.remotePostId)}`,
+      metrics,
+      ...(title !== undefined ? { title } : {}),
+      ...(thumbnailUrl !== undefined ? { thumbnailUrl } : {}),
+      ...(publishedAt !== undefined && !Number.isNaN(publishedAt.getTime()) ? { publishedAt } : {}),
+    };
+  }
+
+  /**
+   * search.list (most viewed first) gives ids only, so the numbers come from
+   * videos.list and each channel's subscriber count from channels.list. One
+   * search call per request: Google allows a project few of them a day.
+   */
+  async function searchPosts(context: AdapterContext, search: PostSearch): Promise<FoundPost[]> {
+    const limit = Math.max(1, Math.min(VIDEO_PAGE, Math.floor(search.limit)));
+    const query = new URLSearchParams({
+      part: "snippet",
+      type: "video",
+      q: search.terms,
+      order: "viewCount",
+      publishedAfter: search.publishedAfter.toISOString(),
+      safeSearch: "moderate",
+      maxResults: String(limit),
+    });
+    const found = await getJson(context, `${API}/search?${query}`, "could not search YouTube");
+    const ids: string[] = [];
+    for (const item of Array.isArray(found.items) ? found.items.filter(isRecord) : []) {
+      const videoId = isRecord(item.id) ? str(item.id.videoId) : undefined;
+      if (videoId !== undefined && !ids.includes(videoId)) ids.push(videoId);
+    }
+    if (ids.length === 0) return [];
+
+    const posts: { post: RemotePost; authorId: string; authorName: string | undefined }[] = [];
+    for (const item of await videos(context, ids.slice(0, limit), "snippet,statistics")) {
+      const post = postOf(item);
+      const snippet = isRecord(item.snippet) ? item.snippet : {};
+      const authorId = str(snippet.channelId);
+      if (post && authorId !== undefined) posts.push({ post, authorId, authorName: str(snippet.channelTitle) });
+    }
+
+    const followers = new Map<string, number>();
+    const channelIds = [...new Set(posts.map((p) => p.authorId))];
+    for (let i = 0; i < channelIds.length; i += VIDEO_PAGE) {
+      const channelQuery = new URLSearchParams({ part: "statistics", id: channelIds.slice(i, i + VIDEO_PAGE).join(","), maxResults: String(VIDEO_PAGE) });
+      const body = await getJson(context, `${API}/channels?${channelQuery}`, "could not read the channels");
+      for (const channel of Array.isArray(body.items) ? body.items.filter(isRecord) : []) {
+        const id = str(channel.id);
+        const statistics = isRecord(channel.statistics) ? channel.statistics : {};
+        const count = statistics.hiddenSubscriberCount === true ? undefined : num(statistics.subscriberCount);
+        if (id !== undefined && count !== undefined) followers.set(id, count);
+      }
+    }
+
+    return posts
+      .map(({ post, authorId, authorName }) => {
+        const authorFollowers = followers.get(authorId);
+        return {
+          ...post,
+          authorId,
+          ...(authorName !== undefined ? { authorName } : {}),
+          ...(authorFollowers !== undefined ? { authorFollowers } : {}),
+        };
+      })
+      .sort((a, b) => (b.metrics.views ?? 0) - (a.metrics.views ?? 0));
+  }
+
   async function listRecentPosts(context: AdapterContext, account: ConnectedAccount, limit: number): Promise<RemotePost[]> {
     const channelQuery = new URLSearchParams({ part: "contentDetails", id: account.remoteId });
     const channels = await getJson(context, `${API}/channels?${channelQuery}`, "could not read the channel");
@@ -225,26 +308,7 @@ export function createYouTubeAdapter(config: OAuthAppConfig): PublisherAdapter {
       if (pageToken === undefined || items.length === 0) break;
     }
 
-    const posts: RemotePost[] = [];
-    for (const item of await videos(context, ids.slice(0, limit), "snippet,statistics")) {
-      const metrics = metricsOf(item);
-      if (!metrics) continue;
-      const snippet = isRecord(item.snippet) ? item.snippet : {};
-      const thumbnails = isRecord(snippet.thumbnails) ? snippet.thumbnails : {};
-      const thumb = isRecord(thumbnails.medium) ? thumbnails.medium : isRecord(thumbnails.default) ? thumbnails.default : {};
-      const title = str(snippet.title);
-      const thumbnailUrl = str(thumb.url);
-      const published = str(snippet.publishedAt);
-      const publishedAt = published !== undefined ? new Date(published) : undefined;
-      posts.push({
-        remotePostId: metrics.remotePostId,
-        url: `https://www.youtube.com/watch?v=${encodeURIComponent(metrics.remotePostId)}`,
-        metrics,
-        ...(title !== undefined ? { title } : {}),
-        ...(thumbnailUrl !== undefined ? { thumbnailUrl } : {}),
-        ...(publishedAt !== undefined && !Number.isNaN(publishedAt.getTime()) ? { publishedAt } : {}),
-      });
-    }
+    const posts = (await videos(context, ids.slice(0, limit), "snippet,statistics")).map(postOf).filter((p): p is RemotePost => p !== undefined);
     // videos.list does not promise the order asked for; put newest first again.
     return posts.sort((a, b) => (b.publishedAt?.getTime() ?? 0) - (a.publishedAt?.getTime() ?? 0));
   }
@@ -561,5 +625,6 @@ export function createYouTubeAdapter(config: OAuthAppConfig): PublisherAdapter {
     listRecentPosts: (context, account, limit) => guard("youtube", () => listRecentPosts(context, account, limit)),
     commentsScope: YOUTUBE_COMMENTS_SCOPE,
     listRecentComments: (context, account, limit) => guard("youtube", () => listRecentComments(context, account, limit)),
+    searchPosts: (context, search) => guard("youtube", () => searchPosts(context, search)),
   };
 }

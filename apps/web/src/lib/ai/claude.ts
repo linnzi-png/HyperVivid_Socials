@@ -4,6 +4,8 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import type { Slide } from "../carousel";
 import { buildCarouselPrompt, carouselOutput, cleanCarousel, type CarouselRequest } from "./carousel";
 import { buildCommentsPrompt, cleanCommentsSummary, commentsOutput, type CommentForSummary, type CommentsSummary } from "./comments";
+import type { CompetitorPost, ResearchInsights } from "../research";
+import { buildInsightsPrompt, buildSearchTermsPrompt, cleanInsights, insightsOutput, searchTermsOutput, type ResearchBrief } from "./research";
 import { buildCaptionPrompt, captionLimit, captionOptions, cleanOptions, type CaptionRequest } from "./captions";
 
 /** AI writing is offered only when the server has an Anthropic API key. */
@@ -66,4 +68,35 @@ export async function summarizeComments(network: string, comments: readonly Comm
   if (response.stop_reason === "refusal") return { ok: false, reason: "refused" };
   const summary = cleanCommentsSummary(response.parsed_output);
   return summary ? { ok: true, summary } : { ok: false, reason: "empty" };
+}
+
+/** Asks Claude for YouTube searches for a campaign. Returns none when it refuses. Throws on network and API errors. */
+export async function writeSearchTerms(brief: ResearchBrief): Promise<string[]> {
+  const client = new Anthropic({ maxRetries: 0, timeout: 20_000 });
+  const { system, user } = buildSearchTermsPrompt(brief);
+  const response = await client.messages.parse({
+    model: process.env.AI_WRITING_MODEL || "claude-sonnet-5-5",
+    max_tokens: 1000,
+    system,
+    messages: [{ role: "user", content: user }],
+    output_config: { effort: "low", format: zodOutputFormat(searchTermsOutput) },
+  });
+  if (response.stop_reason === "refusal") return [];
+  return response.parsed_output?.queries ?? [];
+}
+
+/** Asks Claude what is working in other creators' posts and for ideas built on it. Null when there is nothing usable. */
+export async function writeResearchInsights(brief: ResearchBrief, posts: readonly CompetitorPost[]): Promise<ResearchInsights | null> {
+  const client = new Anthropic({ maxRetries: 0, timeout: 40_000 });
+  const { system, user, used } = buildInsightsPrompt(brief, posts);
+  if (used === 0) return null;
+  const response = await client.messages.parse({
+    model: process.env.AI_WRITING_MODEL || "claude-sonnet-5-5",
+    max_tokens: 4000,
+    system,
+    messages: [{ role: "user", content: user }],
+    output_config: { effort: "low", format: zodOutputFormat(insightsOutput) },
+  });
+  if (response.stop_reason === "refusal") return null;
+  return cleanInsights(response.parsed_output);
 }

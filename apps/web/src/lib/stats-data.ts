@@ -123,7 +123,7 @@ interface ConnectionRow {
 
 const https = (value: string | undefined, max: number) => (value && value.startsWith("https://") && value.length <= max ? value : null);
 
-async function freshTokens(admin: AdminClient, key: CryptoKey, adapter: PublisherAdapter, connectionId: string, tokens: AuthTokens) {
+export async function freshTokens(admin: AdminClient, key: CryptoKey, adapter: PublisherAdapter, connectionId: string, tokens: AuthTokens) {
   const expiresAt = tokens.expiresAt?.getTime();
   if (expiresAt === undefined || expiresAt - REFRESH_MARGIN_MS > Date.now() || !tokens.refreshToken) return tokens;
   const renewed = await adapter.refreshTokens(tokens);
