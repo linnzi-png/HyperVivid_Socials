@@ -74,7 +74,7 @@ export interface Handover {
   uploads: ComposeDraft["uploads"];
   campaignId?: string;
   ideaId?: string;
-  /** The accounts the post suits. Used only when a new post is started. */
+  /** The accounts the post suits, possibly none. Used only when a new post is started. Left out, the first account is picked. */
   connectionIds?: string[];
 }
 
@@ -90,7 +90,8 @@ export function addToDraft(kept: ComposeDraft | null, add: Handover, fallbackAcc
       caption: add.caption,
       title: add.title ?? "",
       visibility: "public",
-      connectionIds: add.connectionIds?.length ? add.connectionIds : fallbackAccountIds.slice(0, 1),
+      // An empty list is a choice too: no connected account suits what was made, so none is picked.
+      connectionIds: add.connectionIds ?? fallbackAccountIds.slice(0, 1),
       campaignId: add.campaignId ?? "",
       mode: "now",
       at: "",

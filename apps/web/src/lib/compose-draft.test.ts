@@ -94,8 +94,12 @@ describe("addToDraft", () => {
     });
   });
 
-  it("falls back to the first account when no account suits", () => {
-    expect(addToDraft(null, { ...made, connectionIds: [] }, ["a1", "a2"]).connectionIds).toEqual(["a1"]);
+  it("picks the first account only when the maker did not say which accounts suit", () => {
+    expect(addToDraft(null, { ...made, connectionIds: undefined }, ["a1", "a2"]).connectionIds).toEqual(["a1"]);
+  });
+
+  it("picks no account when none of the connected ones suits what was made", () => {
+    expect(addToDraft(null, { ...made, connectionIds: [] }, ["a1", "a2"]).connectionIds).toEqual([]);
   });
 
   it("adds files to a kept post without replacing its words, accounts or campaign", () => {
