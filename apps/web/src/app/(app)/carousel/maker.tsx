@@ -16,10 +16,11 @@ import {
   splitScript,
   tidySlides,
   type Slide,
-  type SlideFonts,
   type SlideLayout,
 } from "@/lib/carousel";
-import { composeDraftKey, parseComposeDraft, type ComposeDraft } from "@/lib/compose-draft";
+import type { ComposeDraft } from "@/lib/compose-draft";
+import { handToComposer } from "@/lib/compose-handover";
+import { fillBackground, loadFonts, pageFonts } from "@/lib/slide-canvas";
 import { createClient } from "@/lib/supabase/client";
 import { scriptToSlides } from "./actions";
 
@@ -30,25 +31,8 @@ interface Look {
   footer: string;
 }
 
-/** The app's own fonts, by the names the browser knows them under. */
-function pageFonts(): SlideFonts {
-  const root = getComputedStyle(document.documentElement);
-  const family = (name: string) => root.getPropertyValue(name).trim();
-  return {
-    display: [family("--font-unbounded"), "system-ui", "sans-serif"].filter(Boolean).join(", "),
-    sans: [family("--font-hanken"), "system-ui", "sans-serif"].filter(Boolean).join(", "),
-  };
-}
-
 function paint(ctx: CanvasRenderingContext2D, layout: SlideLayout) {
-  const [from, to] = layout.background;
-  if (to) {
-    const gradient = ctx.createLinearGradient(0, 0, SLIDE_WIDTH, SLIDE_HEIGHT);
-    gradient.addColorStop(0, from);
-    gradient.addColorStop(1, to);
-    ctx.fillStyle = gradient;
-  } else ctx.fillStyle = from;
-  ctx.fillRect(0, 0, SLIDE_WIDTH, SLIDE_HEIGHT);
+  fillBackground(ctx, layout.background, SLIDE_WIDTH, SLIDE_HEIGHT);
   ctx.fillStyle = layout.bar.color;
   ctx.fillRect(layout.bar.x, layout.bar.y, layout.bar.width, layout.bar.height);
   for (const op of layout.text) {
@@ -65,8 +49,7 @@ async function drawSlide(canvas: HTMLCanvasElement, slide: Slide, index: number,
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
   const fonts = pageFonts();
-  // Without this the first drawing can come out in a fallback font.
-  await Promise.all([document.fonts.load(`700 72px ${fonts.display}`), document.fonts.load(`400 44px ${fonts.sans}`)]).catch(() => undefined);
+  await loadFonts(fonts);
   const measure = (text: string, font: string) => {
     ctx.font = font;
     return ctx.measureText(text).width;
@@ -109,6 +92,17 @@ function SlidePreview({ slide, index, total, look }: { slide: Slide; index: numb
   );
 }
 
+export interface CarouselStart {
+  script: string;
+  slides: Slide[];
+  caption: string;
+  title?: string;
+  campaignId?: string;
+  ideaId?: string;
+  /** The accounts a carousel suits, picked for the new post. */
+  connectionIds?: string[];
+}
+
 // JPEG, because Instagram takes no other picture format and every network takes this one.
 function toJpeg(canvas: HTMLCanvasElement): Promise<Blob | null> {
   return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
@@ -119,17 +113,20 @@ export function CarouselMaker({
   aiEnabled,
   accountIds,
   campaignIds,
+  initial,
 }: {
   workspaceId: string;
   aiEnabled: boolean;
   accountIds: string[];
   campaignIds: string[];
+  /** Slides already written from a content idea, and where the finished post belongs. */
+  initial?: CarouselStart;
 }) {
-  const [script, setScript] = useState("");
+  const [script, setScript] = useState(initial?.script ?? "");
   const [tone, setTone] = useState<Tone>("friendly");
   const [count, setCount] = useState(0); // 0 lets the AI decide.
-  const [slides, setSlides] = useState<Slide[]>([]);
-  const [caption, setCaption] = useState("");
+  const [slides, setSlides] = useState<Slide[]>(initial?.slides ?? []);
+  const [caption, setCaption] = useState(initial?.caption ?? "");
   const [look, setLook] = useState<Look>({ styleId: SLIDE_STYLES[0]!.id, accent: "", footer: "" });
   const [error, setError] = useState<string | null>(null);
   const [writing, startWriting] = useTransition();
@@ -197,30 +194,15 @@ export function CarouselMaker({
           media: { path, kind: "image", mimeType: "image/jpeg", sizeBytes: picture.size, width: SLIDE_WIDTH, height: SLIDE_HEIGHT },
         });
       }
-      // The composer brings back an unsaved post kept in this browser, so the
-      // slides are handed over by adding them to that post (or starting one).
-      const storageKey = composeDraftKey(workspaceId);
-      const kept = parseComposeDraft(window.localStorage.getItem(storageKey), { workspaceId, accountIds, campaignIds });
-      const post: ComposeDraft = kept ?? {
-        v: 1,
-        caption: "",
-        title: "",
-        visibility: "public",
-        connectionIds: accountIds.slice(0, 1),
-        campaignId: "",
-        mode: "now",
-        at: "",
-        uploads: [],
-      };
-      window.localStorage.setItem(
-        storageKey,
-        JSON.stringify({ ...post, caption: post.caption.trim() ? post.caption : caption, uploads: [...post.uploads, ...uploaded] } satisfies ComposeDraft),
-      );
-      // A full page load, not a client-side move: a Create page opened earlier is
-      // kept by the browser with its old contents and would write those back
-      // over the slides just handed to it.
-      // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- the full load is the point, see above
-      window.location.assign("/compose");
+      // If an unsaved post is kept on the Create page, the slides are added to it.
+      handToComposer(workspaceId, { accountIds, campaignIds }, {
+        caption,
+        title: initial?.title,
+        uploads: uploaded,
+        campaignId: initial?.campaignId,
+        ideaId: initial?.ideaId,
+        connectionIds: initial?.connectionIds,
+      });
     } catch (cause) {
       // Don't leave pictures behind that no post will ever use.
       if (uploaded.length) await supabase.storage.from("post-media").remove(uploaded.map((u) => u.media.path));

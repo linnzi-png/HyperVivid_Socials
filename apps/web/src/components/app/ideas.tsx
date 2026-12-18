@@ -81,7 +81,7 @@ function IdeaRow({ idea, campaigns, showCampaign }: { idea: IdeaView; campaigns:
       {idea.notes ? <p className="mt-1 whitespace-pre-wrap text-sm text-muted">{idea.notes}</p> : null}
       <div className="mt-3 flex flex-wrap items-center gap-4">
         {idea.status === "open" ? (
-          <Link href={`/compose?idea=${idea.id}`} className={button}>Turn into a post</Link>
+          <Link href={`/ideas/${idea.id}/post`} className={button}>Turn into a post</Link>
         ) : null}
         {idea.status === "open" ? (
           <button type="button" className={button} disabled={pending} onClick={() => run(() => setIdeaStatus(idea.id, "dropped"))}>
