@@ -6,6 +6,7 @@ import { buildCarouselPrompt, carouselOutput, cleanCarousel, type CarouselReques
 import { buildCommentsPrompt, cleanCommentsSummary, commentsOutput, type CommentForSummary, type CommentsSummary } from "./comments";
 import type { CompetitorPost, ResearchInsights } from "../research";
 import { buildInsightsPrompt, buildSearchTermsPrompt, cleanInsights, insightsOutput, searchTermsOutput, type ResearchBrief } from "./research";
+import { buildIdeaPostPrompt, cleanIdeaPost, ideaPostOutput, type IdeaPost, type IdeaPostBrief } from "./idea-post";
 import { buildCaptionPrompt, captionLimit, captionOptions, cleanOptions, type CaptionRequest } from "./captions";
 
 /** AI writing is offered only when the server has an Anthropic API key. */
@@ -47,6 +48,24 @@ export async function writeCarousel(request: CarouselRequest): Promise<CarouselR
   });
   if (response.stop_reason === "refusal") return { ok: false, reason: "refused" };
   const cleaned = response.parsed_output ? cleanCarousel(response.parsed_output) : null;
+  return cleaned ? { ok: true, ...cleaned } : { ok: false, reason: "empty" };
+}
+
+export type IdeaPostResult = ({ ok: true } & IdeaPost) | { ok: false; reason: "refused" | "empty" };
+
+/** Asks Claude to write a video's scenes or a carousel's slides, a caption and a title from a content idea. Throws on network and API errors. */
+export async function writeIdeaPost(brief: IdeaPostBrief): Promise<IdeaPostResult> {
+  const client = new Anthropic({ maxRetries: 2, timeout: 60_000 });
+  const { system, user } = buildIdeaPostPrompt(brief);
+  const response = await client.messages.parse({
+    model: process.env.AI_WRITING_MODEL || "claude-sonnet-5-5",
+    max_tokens: 4000,
+    system,
+    messages: [{ role: "user", content: user }],
+    output_config: { effort: "low", format: zodOutputFormat(ideaPostOutput) },
+  });
+  if (response.stop_reason === "refusal") return { ok: false, reason: "refused" };
+  const cleaned = cleanIdeaPost(brief.format, response.parsed_output);
   return cleaned ? { ok: true, ...cleaned } : { ok: false, reason: "empty" };
 }
 

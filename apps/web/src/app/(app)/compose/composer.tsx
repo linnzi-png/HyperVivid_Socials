@@ -203,6 +203,7 @@ function ComposerForm({
       mode,
       at,
       uploads: uploads.flatMap((u) => (u.state === "done" && u.media ? [{ key: u.key, name: u.name, media: u.media }] : [])),
+      ideaId: draft?.ideaId,
     };
     try {
       if (isEmptyDraft(copy)) window.localStorage.removeItem(storageKey);
@@ -210,7 +211,7 @@ function ComposerForm({
     } catch {
       // Storage is full or switched off. The post still saves as usual.
     }
-  }, [storageKey, caption, title, visibility, selected, campaignId, mode, at, uploads]);
+  }, [storageKey, caption, title, visibility, selected, campaignId, mode, at, uploads, draft?.ideaId]);
 
   function forgetDraft() {
     finished.current = true;
@@ -344,7 +345,7 @@ function ComposerForm({
         connectionIds: selected,
         media,
         campaignId: campaignId || null,
-        ideaId: initial ? undefined : startFrom?.ideaId,
+        ideaId: initial ? undefined : (startFrom?.ideaId ?? draft?.ideaId),
         when: mode === "schedule" ? { mode, at: new Date(at).toISOString() } : { mode },
       });
       if (result.ok) {

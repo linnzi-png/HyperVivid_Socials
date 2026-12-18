@@ -25,6 +25,8 @@ const draftSchema = z.object({
   /** The "schedule for" field, as the browser's local date and time. */
   at: z.string(),
   uploads: z.array(z.object({ key: z.string().min(1), name: z.string(), media: mediaSchema })),
+  /** The content idea this post was made from, so saving the post marks the idea as used. */
+  ideaId: z.uuid().optional(),
 });
 
 export type ComposeDraft = z.infer<typeof draftSchema>;
@@ -63,4 +65,45 @@ export function parseComposeDraft(
     uploads: parsed.data.uploads.filter((u) => u.media.path.startsWith(`${known.workspaceId}/uploads/`)),
   };
   return isEmptyDraft(draft) ? null : draft;
+}
+
+/** Something another page made for a post: slides or a video, with the words that go with them. */
+export interface Handover {
+  caption: string;
+  title?: string;
+  uploads: ComposeDraft["uploads"];
+  campaignId?: string;
+  ideaId?: string;
+  /** The accounts the post suits. Used only when a new post is started. */
+  connectionIds?: string[];
+}
+
+/**
+ * Hands work over to the composer by adding it to the unsaved post kept in
+ * the browser, or by starting one. Words the creator already wrote, and the
+ * accounts and campaign they already picked, are never replaced.
+ */
+export function addToDraft(kept: ComposeDraft | null, add: Handover, fallbackAccountIds: readonly string[]): ComposeDraft {
+  if (!kept) {
+    return {
+      v: 1,
+      caption: add.caption,
+      title: add.title ?? "",
+      visibility: "public",
+      connectionIds: add.connectionIds?.length ? add.connectionIds : fallbackAccountIds.slice(0, 1),
+      campaignId: add.campaignId ?? "",
+      mode: "now",
+      at: "",
+      uploads: add.uploads,
+      ideaId: add.ideaId,
+    };
+  }
+  return {
+    ...kept,
+    caption: kept.caption.trim() ? kept.caption : add.caption,
+    title: kept.title.trim() ? kept.title : (add.title ?? ""),
+    campaignId: kept.campaignId || add.campaignId || "",
+    ideaId: kept.ideaId ?? add.ideaId,
+    uploads: [...kept.uploads, ...add.uploads],
+  };
 }
