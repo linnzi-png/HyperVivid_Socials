@@ -73,7 +73,7 @@ export function VideoMaker({
   const [caption, setCaption] = useState(initial.caption);
   const [title, setTitle] = useState(initial.title);
   const [look, setLook] = useState<Look>({ styleId: VIDEO_STYLES[0]!.id, accent: "", footer: "" });
-  const [mood, setMood] = useState<MusicMood>("calm");
+  const [mood, setMood] = useState<MusicMood>("none");
   const [layouts, setLayouts] = useState<SceneLayout[]>([]);
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
