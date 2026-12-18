@@ -58,10 +58,13 @@ export function paintFrame(ctx: Ctx, layouts: readonly SceneLayout[], times: rea
 }
 
 export class VideoNotSupported extends Error {}
+/** The browser can make the video but can't put sound in it. */
+export class MusicNotSupported extends Error {}
 
 /**
- * Makes the MP4: every frame is drawn and encoded in this browser, with the
- * music added when the browser can encode it. Nothing is sent anywhere.
+ * Makes the MP4: every frame is drawn and encoded in this browser. Nothing is
+ * sent anywhere. When music is passed and this browser can't encode it, this
+ * throws MusicNotSupported and never makes a silent video in its place.
  */
 export async function encodeVideo(opts: {
   layouts: readonly SceneLayout[];
@@ -69,7 +72,7 @@ export async function encodeVideo(opts: {
   seconds: number;
   music: AudioBuffer | null;
   onProgress: (fraction: number) => void;
-}): Promise<{ file: Blob; withMusic: boolean }> {
+}): Promise<{ file: Blob }> {
   if (typeof VideoEncoder === "undefined") throw new VideoNotSupported();
   // Loaded only when a video is made: it is a large library no other page needs.
   const { AudioBufferSource, BufferTarget, CanvasSource, Mp4OutputFormat, Output, QUALITY_HIGH, getFirstEncodableAudioCodec, getFirstEncodableVideoCodec } =
@@ -84,6 +87,7 @@ export async function encodeVideo(opts: {
   const audioCodec = opts.music
     ? await getFirstEncodableAudioCodec(["aac"], { numberOfChannels: opts.music.numberOfChannels, sampleRate: opts.music.sampleRate })
     : null;
+  if (opts.music && !audioCodec) throw new MusicNotSupported();
 
   const canvas = document.createElement("canvas");
   canvas.width = VIDEO_WIDTH;
@@ -114,5 +118,5 @@ export async function encodeVideo(opts: {
   }
   if (!target.buffer) throw new Error("The video came out empty.");
   opts.onProgress(1);
-  return { file: new Blob([target.buffer], { type: "video/mp4" }), withMusic: Boolean(audio) };
+  return { file: new Blob([target.buffer], { type: "video/mp4" }) };
 }

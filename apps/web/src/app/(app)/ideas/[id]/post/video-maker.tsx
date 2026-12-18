@@ -20,7 +20,7 @@ import {
   type SceneLayout,
 } from "@/lib/video";
 import { MUSIC_LABELS, MUSIC_MOODS, renderMusic, type MusicMood } from "@/lib/video-music";
-import { VideoNotSupported, encodeVideo, paintFrame } from "./video-render";
+import { MusicNotSupported, VideoNotSupported, encodeVideo, paintFrame } from "./video-render";
 
 const MAX_FILE_BYTES = 50 * 1024 * 1024; // The same upload cap the Create page has.
 
@@ -159,6 +159,8 @@ export function VideoMaker({
       // Laid out again here, so the file never comes from a layout that is a keystroke behind.
       const fresh = await layoutAll(ready, look);
       const music = await renderMusic(mood, seconds).catch(() => null);
+      // Never hand over a silent video when music was picked.
+      if (mood !== "none" && !music) throw new MusicNotSupported();
       const { file } = await encodeVideo({ layouts: fresh, times, seconds, music, onProgress: (f) => setProgress(f * 0.9) });
       if (file.size > MAX_FILE_BYTES) throw new Error("The video came out larger than 50 MB. Remove a scene or two and try again.");
       const key = crypto.randomUUID();
@@ -188,9 +190,11 @@ export function VideoMaker({
       setError(
         cause instanceof VideoNotSupported
           ? "This browser can't make video files. Open Amplivid in a current version of Chrome, Edge or Safari and try again."
-          : cause instanceof Error && cause.message
-            ? cause.message
-            : "Something went wrong making the video. Try again.",
+          : cause instanceof MusicNotSupported
+            ? "This browser can't add the music to the video. Set Music to \u201cNo music\u201d and make it again, or open Amplivid in a current version of Chrome."
+            : cause instanceof Error && cause.message
+              ? cause.message
+              : "Something went wrong making the video. Try again.",
       );
       setProgress(null);
     }
