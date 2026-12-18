@@ -212,6 +212,11 @@ describe("layoutScene", () => {
     const layout = layoutScene(measure, { heading: "word ".repeat(60).trim(), body: "word ".repeat(200).trim() }, { index: 1, style, fonts });
     expect(layout.fits).toBe(false);
   });
+
+  it("says a word wider than the screen at the smallest size does not fit", () => {
+    const layout = layoutScene(measure, { heading: "a".repeat(40), body: "" }, { index: 0, style, fonts });
+    expect(layout.fits).toBe(false);
+  });
 });
 
 describe("formatFor", () => {

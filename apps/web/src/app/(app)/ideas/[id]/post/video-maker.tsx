@@ -152,7 +152,7 @@ export function VideoMaker({
   /** Makes the video file, uploads it and opens it in a new post. */
   async function sendToPost() {
     if (!ready.length) return setError("Add some words to at least one scene.");
-    if (tooLong !== -1) return setError(`Scene ${tooLong + 1} has too many words to fit on screen. Shorten it, or move some to a new scene.`);
+    if (tooLong !== -1) return setError(`Scene ${tooLong + 1} has too many words, or a word too long, to fit on screen. Shorten it, or move some to a new scene.`);
     setError(null);
     setPlaying(false);
     setProgress(0);

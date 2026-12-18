@@ -222,7 +222,7 @@ export function layoutScene(
   const words = headingWords(scene.heading);
   const body = plainText(scene.body);
 
-  let fit = { headingSize: 0, bodySize: 0, headingLines: [] as HeadingWord[][], bodyLines: [] as string[], gap: 0, height: 0 };
+  let fit = { headingSize: 0, bodySize: 0, headingLines: [] as HeadingWord[][], bodyLines: [] as string[], gap: 0, height: 0, widest: 0 };
   for (const scale of SCALES) {
     const headingSize = Math.round(base.heading * scale);
     const bodySize = Math.max(40, Math.round(base.body * Math.max(scale, 0.75)));
@@ -230,9 +230,13 @@ export function layoutScene(
     const bodyLines = body ? wrapText(measure, body, `400 ${bodySize}px ${fonts.sans}`, width) : [];
     const gap = headingLines.length && bodyLines.length ? Math.round(headingSize * 0.55) : 0;
     const height = headingLines.length * headingSize * 1.16 + gap + bodyLines.length * bodySize * 1.4;
-    fit = { headingSize, bodySize, headingLines, bodyLines, gap, height };
     // A single word wider than the screen has to shrink too.
-    const widest = Math.max(0, ...headingLines.map((line) => measure(line.map((w) => w.text).join(" "), `700 ${headingSize}px ${fonts.display}`)));
+    const widest = Math.max(
+      0,
+      ...headingLines.map((line) => measure(line.map((w) => w.text).join(" "), `700 ${headingSize}px ${fonts.display}`)),
+      ...bodyLines.map((line) => measure(line, `400 ${bodySize}px ${fonts.sans}`)),
+    );
+    fit = { headingSize, bodySize, headingLines, bodyLines, gap, height, widest };
     if (height <= available && widest <= width) break;
   }
 
@@ -279,7 +283,8 @@ export function layoutScene(
     footer: footer
       ? { text: footer, x: Math.round(CENTER - measure(footer, footerFont) / 2), y: VIDEO_HEIGHT - SAFE.bottom - 12, font: footerFont, color: style.muted, align: "left" }
       : null,
-    fits: fit.height <= available,
+    // A word still wider than the screen at the smallest size would be cut off at the edges.
+    fits: fit.height <= available && fit.widest <= width,
   };
 }
 
