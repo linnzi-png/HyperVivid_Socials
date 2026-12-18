@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+  commentsSummaryDue,
   formatCount,
   formatRate,
   mostViewed,
+  newestComments,
   newestFirst,
   statsErrorText,
   summarizeAccount,
   syncAllowed,
   syncIsStale,
+  type CommentStat,
   type PostStat,
 } from "./stats";
 
@@ -118,11 +121,46 @@ describe("when to read again", () => {
 
   it("reads by itself the first time and after six hours", () => {
     expect(syncIsStale(undefined, now)).toBe(true);
-    const account = { followers: 1, error: null };
+    const account = { followers: 1, error: null, commentsReadAt: null, commentsSummary: null };
     expect(syncIsStale({ ...account, syncedAt: "2026-12-13T07:00:00Z", attemptedAt: "2026-12-13T07:00:00Z" }, now)).toBe(false);
     expect(syncIsStale({ ...account, syncedAt: "2026-12-13T06:00:00Z", attemptedAt: "2026-12-13T06:00:00Z" }, now)).toBe(true);
     // A failed try a moment ago is not repeated straight away.
     expect(syncIsStale({ ...account, syncedAt: null, attemptedAt: "2026-12-13T11:55:00Z" }, now)).toBe(false);
     expect(syncIsStale({ ...account, syncedAt: null, attemptedAt: "2026-12-13T11:00:00Z" }, now)).toBe(true);
+  });
+});
+
+describe("comments", () => {
+  const now = new Date("2026-12-17T12:00:00Z");
+  const state = { count: 8, key: "new", summaryKey: "old", summarizedAt: "2026-12-16T11:00:00Z" };
+
+  it("asks for a summary the first time there are enough comments", () => {
+    expect(commentsSummaryDue({ count: 5, key: "k", summaryKey: null, summarizedAt: null }, now)).toBe(true);
+    expect(commentsSummaryDue({ count: 4, key: "k", summaryKey: null, summarizedAt: null }, now)).toBe(false);
+  });
+
+  it("never summarizes the same comments twice", () => {
+    expect(commentsSummaryDue({ ...state, summaryKey: "new" }, now)).toBe(false);
+  });
+
+  it("waits a day before summarizing again, even when new comments came in", () => {
+    expect(commentsSummaryDue(state, now)).toBe(true);
+    expect(commentsSummaryDue({ ...state, summarizedAt: "2026-12-16T12:00:00Z" }, now)).toBe(true);
+    expect(commentsSummaryDue({ ...state, summarizedAt: "2026-12-16T12:01:00Z" }, now)).toBe(false);
+  });
+
+  it("puts the newest comment first and undated ones last", () => {
+    const comment = (id: string, publishedAt: string | null): CommentStat => ({
+      id,
+      connectionId: "c",
+      body: "text",
+      likes: null,
+      publishedAt,
+      postTitle: null,
+      postUrl: null,
+    });
+    const list = [comment("old", "2026-12-01T10:00:00Z"), comment("none", null), comment("new", "2026-12-10T10:00:00Z")];
+    expect(newestComments(list).map((c) => c.id)).toEqual(["new", "old", "none"]);
+    expect(list.map((c) => c.id)).toEqual(["old", "none", "new"]);
   });
 });

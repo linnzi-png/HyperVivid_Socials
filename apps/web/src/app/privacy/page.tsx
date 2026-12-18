@@ -271,7 +271,8 @@ export default function PrivacyPage() {
       <p>
         When you use an AI feature, such as writing a caption, generating an image or clipping a
         video, we send the inputs needed for that request (for example, your prompt, draft text,
-        brand settings, or the image or video you selected) to an AI model provider that processes
+        brand settings, the image or video you selected, or the text of the newest comments on your
+        connected YouTube channel, without the commenters&apos; names) to an AI model provider that processes
         it on our behalf and returns the result. Today our AI text provider is Anthropic, PBC. We
         will name any additional AI providers here before we start using them.
       </p>

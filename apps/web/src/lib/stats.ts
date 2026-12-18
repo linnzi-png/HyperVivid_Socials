@@ -1,4 +1,5 @@
 import type { SocialNetwork } from "@hypervivid/core";
+import { COMMENTS_MIN_FOR_SUMMARY, type CommentsSummary } from "./ai/comments";
 
 /** One post on a connected account, as the network reported it. A null number means the network gave none. */
 export interface PostStat {
@@ -19,6 +20,21 @@ export interface AccountStat {
   syncedAt: string | null;
   attemptedAt: string | null;
   error: string | null;
+  /** When comments were last read; null when they never were. */
+  commentsReadAt: string | null;
+  commentsSummary: CommentsSummary | null;
+}
+
+/** One comment someone left on a connected account's post. Who wrote it is not kept. */
+export interface CommentStat {
+  id: string;
+  connectionId: string;
+  body: string;
+  likes: number | null;
+  publishedAt: string | null;
+  /** The title of the post it was left on, when that post is among the ones we keep. */
+  postTitle: string | null;
+  postUrl: string | null;
 }
 
 export interface AccountSummary {
@@ -40,6 +56,10 @@ export interface AccountSummary {
 export const STATS_POST_LIMIT = 50;
 /** The shortest wait between two reads of the same account, so a creator's clicks can't use up the network's allowance. */
 export const STATS_MIN_GAP_MS = 10 * 60_000;
+/** How many of an account's newest comments are read and kept. One request to YouTube. */
+export const COMMENTS_LIMIT = 100;
+/** The shortest wait between two AI summaries of one account's comments. */
+export const COMMENTS_SUMMARY_GAP_MS = 24 * 60 * 60_000;
 /** After this long the page reads fresh numbers by itself when it is opened. */
 export const STATS_STALE_MS = 6 * 60 * 60_000;
 
@@ -125,4 +145,24 @@ export function statsErrorText(code: string, networkLabel: string): string {
     default:
       return `Couldn't read the numbers from ${networkLabel}. Try again later.`;
   }
+}
+
+/**
+ * True when the comments deserve a new AI summary: there are enough of them,
+ * they are not the set the last summary was written from, and the last
+ * summary is at least a day old.
+ */
+export function commentsSummaryDue(
+  state: { count: number; key: string; summaryKey: string | null; summarizedAt: string | null },
+  now: Date,
+): boolean {
+  if (state.count < COMMENTS_MIN_FOR_SUMMARY) return false;
+  if (state.summaryKey === state.key) return false;
+  if (!state.summarizedAt) return true;
+  return now.getTime() - new Date(state.summarizedAt).getTime() >= COMMENTS_SUMMARY_GAP_MS;
+}
+
+/** Newest first; comments with no date go last. */
+export function newestComments(comments: readonly CommentStat[]): CommentStat[] {
+  return [...comments].sort((a, b) => (b.publishedAt ?? "").localeCompare(a.publishedAt ?? ""));
 }
