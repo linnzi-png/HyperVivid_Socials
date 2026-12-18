@@ -48,6 +48,13 @@ describe("cleanIdeaPost", () => {
     expect(post!.title.startsWith("long title long")).toBe(true);
   });
 
+  it("asks for starred key words in video headings only, and keeps stars out of the caption and title", () => {
+    expect(buildIdeaPostPrompt({ ...idea, format: "video" }).system).toContain("put asterisks around the one to three words");
+    expect(buildIdeaPostPrompt({ ...idea, format: "carousel" }).system).not.toContain("asterisks");
+    const post = cleanIdeaPost("video", { slides: [{ heading: "Stop *guessing*", body: "" }, { heading: "Next", body: "b" }], caption: "A *bold* caption", title: "A *bold* title" });
+    expect([post?.slides[0]?.heading, post?.caption, post?.title]).toEqual(["Stop *guessing*", "A bold caption", "A bold title"]);
+  });
+
   it("returns nothing when there is too little to post", () => {
     expect(cleanIdeaPost("video", { slides: [{ heading: "Only one", body: "" }], caption: "c", title: "t" })).toBeNull();
     expect(cleanIdeaPost("carousel", null)).toBeNull();

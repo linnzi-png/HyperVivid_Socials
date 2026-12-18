@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ui } from "@/components/app/ui";
-import { SLIDE_STYLES, hexColor, slideStyle, type Slide } from "@/lib/carousel";
+import { hexColor, type Slide } from "@/lib/carousel";
 import type { ComposeDraft } from "@/lib/compose-draft";
 import { handToComposer } from "@/lib/compose-handover";
 import { loadFonts, pageFonts } from "@/lib/slide-canvas";
@@ -13,7 +13,10 @@ import {
   SCENE_HEADING_MAX,
   VIDEO_HEIGHT,
   VIDEO_WIDTH,
+  VIDEO_STYLES,
   layoutScene,
+  plainText,
+  videoStyle,
   sceneTimes,
   tidyScenes,
   videoSeconds,
@@ -51,8 +54,8 @@ async function layoutAll(scenes: readonly Slide[], look: Look): Promise<SceneLay
     ctx.font = font;
     return ctx.measureText(text).width;
   };
-  const style = slideStyle(look.styleId);
-  return scenes.map((scene, index) => layoutScene(measure, scene, { index, style, accent: look.accent, footer: look.footer, fonts }));
+  const style = videoStyle(look.styleId);
+  return scenes.map((scene, index) => layoutScene(measure, scene, { index, total: scenes.length, style, accent: look.accent, footer: look.footer, fonts }));
 }
 
 export function VideoMaker({
@@ -69,7 +72,7 @@ export function VideoMaker({
   const [scenes, setScenes] = useState<Slide[]>(initial.scenes);
   const [caption, setCaption] = useState(initial.caption);
   const [title, setTitle] = useState(initial.title);
-  const [look, setLook] = useState<Look>({ styleId: SLIDE_STYLES[0]!.id, accent: "", footer: "" });
+  const [look, setLook] = useState<Look>({ styleId: VIDEO_STYLES[0]!.id, accent: "", footer: "" });
   const [mood, setMood] = useState<MusicMood>("calm");
   const [layouts, setLayouts] = useState<SceneLayout[]>([]);
   const [playing, setPlaying] = useState(false);
@@ -98,7 +101,7 @@ export function VideoMaker({
     if (!ctx || layouts.length !== times.length) return;
     if (!playing) {
       // A moment in, so the hook's words have arrived.
-      paintFrame(ctx, layouts, times, Math.min(1.6, seconds), seconds);
+      paintFrame(ctx, layouts, times, Math.min(1.6, seconds));
       return;
     }
     let frame = 0;
@@ -106,7 +109,7 @@ export function VideoMaker({
     const tick = (now: number) => {
       const at = (now - began) / 1000;
       if (at >= seconds) return setPlaying(false);
-      paintFrame(ctx, layouts, times, at, seconds);
+      paintFrame(ctx, layouts, times, at);
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
@@ -149,7 +152,7 @@ export function VideoMaker({
   /** Makes the video file, uploads it and opens it in a new post. */
   async function sendToPost() {
     if (!ready.length) return setError("Add some words to at least one scene.");
-    if (tooLong !== -1) return setError(`Scene ${tooLong + 1} has too many words to fit on screen. Shorten it, or move some to a new scene.`);
+    if (tooLong !== -1) return setError(`Scene ${tooLong + 1} has too many words, or a word too long, to fit on screen. Shorten it, or move some to a new scene.`);
     setError(null);
     setPlaying(false);
     setProgress(0);
@@ -200,7 +203,7 @@ export function VideoMaker({
     }
   }
 
-  const style = slideStyle(look.styleId);
+  const style = videoStyle(look.styleId);
   const making = progress !== null;
 
   return (
@@ -212,7 +215,7 @@ export function VideoMaker({
           width={VIDEO_WIDTH}
           height={VIDEO_HEIGHT}
           role="img"
-          aria-label={`Video preview: ${ready.map((s) => [s.heading, s.body].filter(Boolean).join(". ")).join(" Then: ")}`}
+          aria-label={`Video preview: ${ready.map((s) => [plainText(s.heading), plainText(s.body)].filter(Boolean).join(". ")).join(" Then: ")}`}
           className="aspect-[9/16] w-full rounded-xl border border-line"
         />
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
@@ -230,7 +233,7 @@ export function VideoMaker({
             <fieldset>
               <legend className={ui.label}>Design</legend>
               <div className="flex flex-wrap gap-2">
-                {SLIDE_STYLES.map((s) => (
+                {VIDEO_STYLES.map((s) => (
                   <label
                     key={s.id}
                     className={`inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border px-3 text-sm font-semibold ${
@@ -305,7 +308,8 @@ export function VideoMaker({
         </section>
 
         <section aria-labelledby="scenes-heading">
-          <h2 id="scenes-heading" className={`${ui.h2} mb-3`}>The scenes</h2>
+          <h2 id="scenes-heading" className={`${ui.h2} mb-1`}>The scenes</h2>
+          <p className="mb-3 text-sm text-muted">Put *stars* around the words in a heading that should stand out in your brand color.</p>
           <ol className="space-y-4">
             {scenes.map((scene, i) => (
               <li key={i} className={`${ui.card} space-y-3`}>

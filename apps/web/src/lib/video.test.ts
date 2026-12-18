@@ -1,19 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { slideStyle } from "./carousel";
 import {
   MAX_SCENES,
   SCENE_BODY_MAX,
+  SAFE,
   VIDEO_HEIGHT,
+  VIDEO_STYLES,
   VIDEO_WIDTH,
   formatFor,
   frameCount,
+  headingWords,
   layoutScene,
   lineMotion,
+  plainText,
   sceneAt,
   sceneSeconds,
   sceneTimes,
   tidyScenes,
   videoSeconds,
+  videoStyle,
 } from "./video";
 
 // Every character is half its font size wide: enough to make wrapping predictable.
@@ -87,31 +91,100 @@ describe("lineMotion", () => {
   });
 });
 
-describe("layoutScene", () => {
-  const style = slideStyle("midnight");
+describe("headingWords", () => {
+  it("marks the words between stars and drops the stars", () => {
+    expect(headingWords("Stop *guessing* your price")).toEqual([
+      { text: "Stop", strong: false },
+      { text: "guessing", strong: true },
+      { text: "your", strong: false },
+      { text: "price", strong: false },
+    ]);
+    expect(headingWords("*Two words* here").map((w) => w.strong)).toEqual([true, true, false]);
+  });
 
-  it("keeps every line inside the part of the screen the apps leave clear", () => {
-    const layout = layoutScene(measure, { heading: "Five resume mistakes that cost interviews", body: "Most are fixed in ten minutes. Here is how to spot each one." }, { index: 0, style, fonts });
+  it("marks the numbers when nothing is starred, and failing those the last word", () => {
+    expect(headingWords("5 resume mistakes").filter((w) => w.strong).map((w) => w.text)).toEqual(["5"]);
+    expect(headingWords("Feel stuck in your career?").filter((w) => w.strong).map((w) => w.text)).toEqual(["career?"]);
+  });
+
+  it("leaves a single word and an unmatched star plain", () => {
+    expect(headingWords("Hello")).toEqual([{ text: "Hello", strong: false }]);
+    expect(headingWords("Half *open heading").map((w) => w.text)).toEqual(["Half", "open", "heading"]);
+  });
+
+  it("gives the words without stars for reading time and screen readers", () => {
+    expect(plainText("Stop *guessing*  your price")).toBe("Stop guessing your price");
+    expect(sceneSeconds({ heading: "*One* two", body: "" })).toBe(sceneSeconds({ heading: "One two", body: "" }));
+  });
+});
+
+describe("video styles", () => {
+  it("offers six designs with distinct ids and falls back to the first", () => {
+    expect(VIDEO_STYLES.map((s) => s.id)).toEqual(["midnight", "paper", "spectrum", "sunset", "forest", "bold"]);
+    expect(videoStyle("nope").id).toBe("midnight");
+    expect(videoStyle("sunset").backdrop).toBe("beams");
+  });
+});
+
+describe("layoutScene", () => {
+  const style = videoStyle("midnight");
+  /** The pieces of text on each line, by their baseline. */
+  const rows = (layout: ReturnType<typeof layoutScene>) => {
+    const byY = new Map<number, typeof layout.lines>();
+    for (const line of layout.lines) byY.set(line.y, [...(byY.get(line.y) ?? []), line]);
+    return [...byY.values()];
+  };
+
+  it("keeps every word inside the part of the screen the apps leave clear", () => {
+    const layout = layoutScene(measure, { heading: "Five resume mistakes that cost interviews", body: "Most are fixed in ten minutes. Here is how to spot each one." }, { index: 0, total: 3, style, fonts });
     expect(layout.fits).toBe(true);
-    expect(layout.lines.length).toBeGreaterThan(2);
+    expect(layout.lines.length).toBeGreaterThan(6);
     for (const line of layout.lines) {
-      expect(line.x).toBe(96);
-      expect(line.x + measure(line.text, line.font)).toBeLessThanOrEqual(VIDEO_WIDTH - 168);
-      expect(line.y).toBeGreaterThan(260);
-      expect(line.y).toBeLessThan(VIDEO_HEIGHT - 440);
+      expect(line.x).toBeGreaterThanOrEqual(SAFE.side);
+      expect(line.x + measure(line.text, line.font)).toBeLessThanOrEqual(VIDEO_WIDTH - SAFE.side);
+      expect(line.y).toBeGreaterThan(SAFE.top);
+      expect(line.y).toBeLessThan(VIDEO_HEIGHT - SAFE.bottom);
     }
   });
 
-  it("brings lines in from the top down, with the heading before the body", () => {
-    const layout = layoutScene(measure, { heading: "Heading", body: "Body" }, { index: 1, style, fonts });
-    expect(layout.lines.map((l) => [l.text, l.order])).toEqual([["Heading", 1], ["Body", 3]]);
-    expect(layout.lines[0]!.y).toBeLessThan(layout.lines[1]!.y);
+  it("centers every line on the screen", () => {
+    const layout = layoutScene(measure, { heading: "Five resume mistakes that cost interviews", body: "Most are fixed in ten minutes." }, { index: 1, total: 3, style, fonts });
+    for (const row of rows(layout)) {
+      const left = row[0]!.x;
+      const end = row.at(-1)!;
+      const right = end.x + measure(end.text, end.font);
+      expect(Math.abs((left + right) / 2 - VIDEO_WIDTH / 2)).toBeLessThanOrEqual(1);
+    }
+    expect(layout.bar.x + layout.bar.width / 2).toBe(VIDEO_WIDTH / 2);
+  });
+
+  it("brings heading words in one by one, then the body", () => {
+    const layout = layoutScene(measure, { heading: "One two", body: "Body" }, { index: 0, style, fonts });
+    expect(layout.lines.map((l) => [l.text, l.order])).toEqual([["One", 1], ["two", 1.6], ["Body", 4]]);
+    expect(layout.lines[0]!.x).toBeLessThan(layout.lines[1]!.x);
+    expect(layout.lines[1]!.y).toBeLessThan(layout.lines[2]!.y);
+  });
+
+  it("shows the starred words in the accent color and the rest in the heading color", () => {
+    const layout = layoutScene(measure, { heading: "Stop *guessing* now", body: "" }, { index: 0, style, fonts, accent: "#ff0000" });
+    expect(layout.lines.map((l) => l.color)).toEqual([style.heading, "#ff0000", style.heading]);
+  });
+
+  it("numbers the scenes between the hook and the closing ask", () => {
+    const kicker = (index: number) => layoutScene(measure, { heading: "A b", body: "" }, { index, total: 4, style, fonts }).kicker?.text ?? null;
+    expect([0, 1, 2, 3].map(kicker)).toEqual([null, "01", "02", null]);
   });
 
   it("sets the hook larger than later scenes", () => {
     const size = (index: number) => Number(/(\d+)px/.exec(layoutScene(measure, { heading: "Hook", body: "" }, { index, style, fonts }).lines[0]!.font)![1]);
-    expect(size(0)).toBe(112);
-    expect(size(1)).toBe(92);
+    expect(size(0)).toBe(116);
+    expect(size(1)).toBe(96);
+  });
+
+  it("shrinks a heading whose longest word is wider than the screen", () => {
+    const layout = layoutScene(measure, { heading: "Supercalifragilistic", body: "" }, { index: 0, style, fonts });
+    const word = layout.lines[0]!;
+    expect(measure(word.text, word.font)).toBeLessThanOrEqual(VIDEO_WIDTH - SAFE.side * 2);
   });
 
   it("uses the creator's accent when it is a color, and the design's when it is not", () => {
@@ -119,13 +192,29 @@ describe("layoutScene", () => {
     expect(layoutScene(measure, { heading: "A", body: "" }, { index: 0, style, fonts, accent: "red" }).accent).toBe(style.accent);
   });
 
-  it("shows a footer only when one is given", () => {
+  it("carries the design's backdrop and second color", () => {
+    const layout = layoutScene(measure, { heading: "A", body: "" }, { index: 0, style: videoStyle("spectrum"), fonts });
+    expect([layout.backdrop, layout.second]).toEqual(["rings", "#22d3ee"]);
+  });
+
+  it("shows a centered footer only when one is given", () => {
     expect(layoutScene(measure, { heading: "A", body: "" }, { index: 0, style, fonts }).footer).toBeNull();
-    expect(layoutScene(measure, { heading: "A", body: "" }, { index: 0, style, fonts, footer: " @me " }).footer?.text).toBe("@me");
+    const footer = layoutScene(measure, { heading: "A", body: "" }, { index: 0, style, fonts, footer: " @me " }).footer!;
+    expect(footer.text).toBe("@me");
+    expect(footer.x + measure(footer.text, footer.font) / 2).toBe(VIDEO_WIDTH / 2);
+    // Above the apps' own caption, and below every line of the scene.
+    expect(footer.y).toBeLessThan(VIDEO_HEIGHT - SAFE.bottom);
+    const full = layoutScene(measure, { heading: "word ".repeat(12).trim(), body: "word ".repeat(30).trim() }, { index: 0, style, fonts, footer: "@me" });
+    expect(Math.max(...full.lines.map((l) => l.y))).toBeLessThan(full.footer!.y - 40);
   });
 
   it("says when the words cannot fit", () => {
     const layout = layoutScene(measure, { heading: "word ".repeat(60).trim(), body: "word ".repeat(200).trim() }, { index: 1, style, fonts });
+    expect(layout.fits).toBe(false);
+  });
+
+  it("says a word wider than the screen at the smallest size does not fit", () => {
+    const layout = layoutScene(measure, { heading: "a".repeat(40), body: "" }, { index: 0, style, fonts });
     expect(layout.fits).toBe(false);
   });
 });
