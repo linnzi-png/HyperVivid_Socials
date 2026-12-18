@@ -94,10 +94,12 @@ export function createSupabaseStore(admin: AdminClient, key: CryptoKey): Publish
     },
 
     async loadJob(target): Promise<PublishJob> {
-      const post = check(
-        await admin.from("posts").select("caption, title, format, visibility").eq("id", target.postId).single(),
+      const row = check(
+        await admin.from("posts").select("caption, title, format, visibility, tiktok_sound").eq("id", target.postId).single(),
         "Loading post",
-      ) as { caption: string; title: string | null; format: PostFormat; visibility: Visibility };
+      ) as { caption: string; title: string | null; format: PostFormat; visibility: Visibility; tiktok_sound: { id?: unknown } | null };
+      const { tiktok_sound: sound, ...rest } = row;
+      const post = { ...rest, tiktokSoundId: typeof sound?.id === "string" ? sound.id : null };
 
       const mediaRows = check(
         await admin

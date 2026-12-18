@@ -131,7 +131,12 @@ interface TikTokOptions {
   brandOrganicToggle?: boolean;
   isAigc?: boolean;
   videoCoverTimestampMs?: number;
+  /** A clip from TikTok's Commercial Music Library (its song_clip_id) to add to the video. */
+  musicSoundId?: string;
 }
+
+/** A song_clip_id is a long number, sent as text. "-1" means TikTok has no such clip. */
+const MUSIC_SOUND_ID = /^[0-9]{1,32}$/;
 
 const BOOLEAN_OPTIONS = [
   "disableComment",
@@ -149,6 +154,7 @@ function readOptions(options: PublishRequest["options"]): TikTokOptions {
     if (typeof options[key] === "boolean") out[key] = options[key];
   }
   if (typeof options.videoCoverTimestampMs === "number") out.videoCoverTimestampMs = options.videoCoverTimestampMs;
+  if (typeof options.musicSoundId === "string" && MUSIC_SOUND_ID.test(options.musicSoundId)) out.musicSoundId = options.musicSoundId;
   return out;
 }
 
@@ -333,6 +339,8 @@ export function createTikTokAdapter(config: OAuthAppConfig): PublisherAdapter {
       brand_organic_toggle: options.brandOrganicToggle === true,
       is_aigc: options.isAigc === true,
       ...(options.videoCoverTimestampMs !== undefined ? { video_cover_timestamp_ms: options.videoCoverTimestampMs } : {}),
+      // As TikTok's "Add music to a post" guide gives it; Direct Post only.
+      ...(options.musicSoundId !== undefined ? { music_sound_info: { music_sound_id: options.musicSoundId } } : {}),
     };
     let init: Record<string, unknown>;
     try {
@@ -418,6 +426,10 @@ export function createTikTokAdapter(config: OAuthAppConfig): PublisherAdapter {
         field: "options",
         message: "TikTok option videoCoverTimestampMs must be a whole number of milliseconds.",
       });
+    }
+    const sound = options.musicSoundId;
+    if (sound !== undefined && (typeof sound !== "string" || !MUSIC_SOUND_ID.test(sound))) {
+      issues.push({ code: "invalid_option", field: "options", message: "The TikTok sound picked for this post is not one TikTok offers." });
     }
     return issues;
   }

@@ -23,6 +23,8 @@ import {
   type SceneLayout,
 } from "@/lib/video";
 import { MUSIC_LABELS, MUSIC_MOODS, renderMusic, type MusicMood } from "@/lib/video-music";
+import type { TikTokSound } from "@/lib/tiktok-sound";
+import { TikTokSoundPicker } from "./tiktok-sound-picker";
 import { MusicNotSupported, VideoNotSupported, encodeVideo, paintFrame } from "./video-render";
 
 const MAX_FILE_BYTES = 50 * 1024 * 1024; // The same upload cap the Create page has.
@@ -74,6 +76,7 @@ export function VideoMaker({
   const [title, setTitle] = useState(initial.title);
   const [look, setLook] = useState<Look>({ styleId: VIDEO_STYLES[0]!.id, accent: "", footer: "" });
   const [mood, setMood] = useState<MusicMood>("none");
+  const [sound, setSound] = useState<TikTokSound | null>(null);
   const [layouts, setLayouts] = useState<SceneLayout[]>([]);
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
@@ -185,6 +188,7 @@ export function VideoMaker({
         uploads: [upload],
         campaignId: initial.campaignId,
         ideaId: initial.ideaId,
+        tiktokSound: sound ?? undefined,
         connectionIds: initial.connectionIds,
       });
     } catch (cause) {
@@ -305,7 +309,14 @@ export function VideoMaker({
           <p className="mt-3 text-xs text-muted">
             Videos start with no music. Calm and Upbeat are simple built-in music made by Amplivid, so they are safe to post anywhere. Press Play to hear one before you use it.
           </p>
+          {sound && mood !== "none" ? (
+            <p className="mt-2 text-xs text-muted">
+              You picked a TikTok sound as well. On TikTok both may play at once, so set Music to &ldquo;No music&rdquo; unless you want that.
+            </p>
+          ) : null}
         </section>
+
+        <TikTokSoundPicker sound={sound} onPick={setSound} />
 
         <section aria-labelledby="scenes-heading">
           <h2 id="scenes-heading" className={`${ui.h2} mb-1`}>The scenes</h2>

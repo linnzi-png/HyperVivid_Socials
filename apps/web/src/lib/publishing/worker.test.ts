@@ -90,6 +90,24 @@ describe("publish worker", () => {
     expect(vi.mocked(adapter.publish).mock.calls[0]![1].idempotencyKey).toBe("key-1");
   });
 
+  it("tells TikTok, and only TikTok, which sound was picked for the post", async () => {
+    const published = async (): Promise<PublishResult> => ({ status: "published", remotePostId: "1", publishedAt: NOW });
+    const video = { id: "m1", kind: "video" as const, mimeType: "video/mp4", sizeBytes: 1000, url: "https://media.test/v.mp4" };
+    const withSound = job({
+      post: { caption: "Hello", title: "Hello", format: "video", visibility: "public", tiktokSoundId: "7584037896080918529" },
+      media: [video],
+    });
+
+    const tiktok = fakeAdapter("tiktok", published);
+    await run(fakeStore([target({ network: "tiktok" })], withSound), tiktok);
+    expect(vi.mocked(tiktok.publish).mock.calls[0]![1].options).toEqual({ musicSoundId: "7584037896080918529" });
+
+    const linkedin = fakeAdapter("linkedin", published);
+    const words = job({ post: { caption: "Hello", title: null, format: "text", visibility: "public", tiktokSoundId: "7584037896080918529" } });
+    await run(fakeStore([target()], words), linkedin);
+    expect(vi.mocked(linkedin.publish).mock.calls[0]![1].options).toBeUndefined();
+  });
+
   it("fails clearly when the network is not set up, without calling anything", async () => {
     const store = fakeStore([target()], job());
     await run(store, null);

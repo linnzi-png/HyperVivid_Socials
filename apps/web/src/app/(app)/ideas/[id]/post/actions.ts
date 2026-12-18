@@ -6,6 +6,8 @@ import { aiWritingEnabled, writeIdeaPost } from "@/lib/ai/claude";
 import { ideaPostRequest, type IdeaPost, type IdeaPostRequest } from "@/lib/ai/idea-post";
 import { getCampaign, getIdea } from "@/lib/planner-data";
 import { createClient } from "@/lib/supabase/server";
+import { listTrendingTracks } from "@/lib/tiktok-music";
+import { TRACK_PERIODS, type TikTokTrack, type TrackPeriod } from "@/lib/tiktok-sound";
 
 export type IdeaPostResult = ({ ok: true } & IdeaPost) | { ok: false; error: string };
 
@@ -56,4 +58,25 @@ export async function ideaToPost(raw: IdeaPostRequest): Promise<IdeaPostResult> 
     console.error("AI idea post request failed", cause);
     return { ok: false, error: "The AI is unavailable right now. Try again in a minute, or start from the idea's own words." };
   }
+}
+
+export type TrackListing = { ok: true; tracks: TikTokTrack[] } | { ok: false; error: string };
+
+/** The tracks trending on TikTok that a video can carry, for a signed-in member of a workspace. */
+export async function trendingTracks(period: TrackPeriod): Promise<TrackListing> {
+  await requireWorkspace();
+  if (!TRACK_PERIODS.includes(period)) return { ok: false, error: "That list isn't available." };
+  const result = await listTrendingTracks(period);
+  if (result.ok) {
+    return result.tracks.length
+      ? result
+      : { ok: false, error: "TikTok sent back no tracks just now. Try again in a little while, or another time span." };
+  }
+  const messages = {
+    not_set_up: "TikTok isn't set up on Amplivid yet, so its tracks can't be shown.",
+    not_allowed: "TikTok hasn't given Amplivid access to its trending tracks yet. Videos can still be made without a sound.",
+    busy: "TikTok is busy right now. Try again in a minute.",
+    failed: "Couldn't get the tracks from TikTok. Try again in a minute.",
+  } as const;
+  return { ok: false, error: messages[result.reason] };
 }

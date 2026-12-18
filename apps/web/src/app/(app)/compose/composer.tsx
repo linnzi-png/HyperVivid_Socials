@@ -186,6 +186,8 @@ function ComposerForm({
       ? initial.media.map(({ name, ...media }) => ({ key: media.path, name, state: "done" as const, media, saved: true }))
       : (draft?.uploads ?? []).map((u) => ({ ...u, state: "done" as const })),
   );
+  // A TikTok track picked where the video was made. Only a new post carries one.
+  const [tiktokSound, setTiktokSound] = useState(initial ? undefined : draft?.tiktokSound);
   const [restored, setRestored] = useState(Boolean(draft));
   /** Set once the post is saved, so the copy just cleared isn't written back. */
   const finished = useRef(false);
@@ -204,6 +206,7 @@ function ComposerForm({
       at,
       uploads: uploads.flatMap((u) => (u.state === "done" && u.media ? [{ key: u.key, name: u.name, media: u.media }] : [])),
       ideaId: draft?.ideaId,
+      tiktokSound,
     };
     try {
       if (isEmptyDraft(copy)) window.localStorage.removeItem(storageKey);
@@ -211,7 +214,7 @@ function ComposerForm({
     } catch {
       // Storage is full or switched off. The post still saves as usual.
     }
-  }, [storageKey, caption, title, visibility, selected, campaignId, mode, at, uploads, draft?.ideaId]);
+  }, [storageKey, caption, title, visibility, selected, campaignId, mode, at, uploads, draft?.ideaId, tiktokSound]);
 
   function forgetDraft() {
     finished.current = true;
@@ -262,6 +265,7 @@ function ComposerForm({
 
   const picked = accounts.filter((a) => selected.includes(a.id));
   const media = uploads.flatMap((u) => (u.media ? [u.media] : []));
+  const hasVideo = media.some((m) => m.kind === "video");
   const format = inferFormat(media);
   const uploading = uploads.some((u) => u.state === "uploading");
   const wantsTitle = picked.some((a) => CAPABILITIES[a.network].requiresTitle);
@@ -346,6 +350,7 @@ function ComposerForm({
         media,
         campaignId: campaignId || null,
         ideaId: initial ? undefined : (startFrom?.ideaId ?? draft?.ideaId),
+        tiktokSound: hasVideo ? tiktokSound : undefined,
         when: mode === "schedule" ? { mode, at: new Date(at).toISOString() } : { mode },
       });
       if (result.ok) {
@@ -434,6 +439,16 @@ function ComposerForm({
                 </li>
               ))}
             </ul>
+          ) : null}
+          {tiktokSound && hasVideo ? (
+            <p className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-sunken px-3 py-2 text-sm">
+              <span>
+                <span className="font-semibold text-ink">TikTok sound:</span> {tiktokSound.name}
+                {tiktokSound.artist ? ` by ${tiktokSound.artist}` : ""}
+                <span className="block text-muted">TikTok adds it to the video when the post goes out there. Other networks get the video without it.</span>
+              </span>
+              <button type="button" className="text-muted underline" onClick={() => setTiktokSound(undefined)}>Remove sound</button>
+            </p>
           ) : null}
         </div>
 

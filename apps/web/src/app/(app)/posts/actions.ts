@@ -8,6 +8,7 @@ import { CAPABILITIES, type MediaAsset, validatePost } from "@hypervivid/publish
 import { requireWorkspace } from "@/lib/auth";
 import { editError } from "@/lib/post-edit";
 import { queueError } from "@/lib/queue";
+import { tiktokSoundSchema } from "@/lib/tiktok-sound";
 import { createClient } from "@/lib/supabase/server";
 import { formatForNetwork, inferFormat } from "@/lib/publishing/format";
 import { runWorker } from "@/lib/publishing/run";
@@ -32,6 +33,8 @@ const postInput = z.object({
   campaignId: z.uuid().nullable().optional(),
   /** The saved idea this post was written from. It is marked as used once the post is saved. */
   ideaId: z.uuid().optional(),
+  /** A TikTok track to add to the video on TikTok. Set when the post is created; an edit leaves it as it is. */
+  tiktokSound: tiktokSoundSchema.optional(),
   when: z.discriminatedUnion("mode", [
     z.object({ mode: z.literal("draft") }),
     z.object({ mode: z.literal("now") }),
@@ -153,6 +156,8 @@ export async function createPost(raw: PostInput): Promise<PostResult> {
       format,
       visibility: input.visibility,
       campaign_id: input.campaignId ?? null,
+      // Only a video can carry a sound.
+      tiktok_sound: format === "video" ? (input.tiktokSound ?? null) : null,
     })
     .select("id")
     .single();

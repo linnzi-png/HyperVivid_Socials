@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { tiktokSoundSchema, type TikTokSound } from "./tiktok-sound";
 
 /**
  * A new post the creator hasn't saved yet. The composer keeps it in the
@@ -27,6 +28,8 @@ const draftSchema = z.object({
   uploads: z.array(z.object({ key: z.string().min(1), name: z.string(), media: mediaSchema })),
   /** The content idea this post was made from, so saving the post marks the idea as used. */
   ideaId: z.uuid().optional(),
+  /** A TikTok track picked for the video. TikTok adds it when the post goes out. */
+  tiktokSound: tiktokSoundSchema.optional(),
 });
 
 export type ComposeDraft = z.infer<typeof draftSchema>;
@@ -74,6 +77,8 @@ export interface Handover {
   uploads: ComposeDraft["uploads"];
   campaignId?: string;
   ideaId?: string;
+  /** A TikTok track picked for the video handed over. */
+  tiktokSound?: TikTokSound;
   /** The accounts the post suits, possibly none. Used only when a new post is started. Left out, the first account is picked. */
   connectionIds?: string[];
 }
@@ -97,6 +102,7 @@ export function addToDraft(kept: ComposeDraft | null, add: Handover, fallbackAcc
       at: "",
       uploads: add.uploads,
       ideaId: add.ideaId,
+      tiktokSound: add.tiktokSound,
     };
   }
   return {
@@ -105,6 +111,8 @@ export function addToDraft(kept: ComposeDraft | null, add: Handover, fallbackAcc
     title: kept.title.trim() ? kept.title : (add.title ?? ""),
     campaignId: kept.campaignId || add.campaignId || "",
     ideaId: kept.ideaId ?? add.ideaId,
+    // The sound belongs to the video it was picked for. A post that already has files keeps what it had.
+    tiktokSound: kept.uploads.length ? kept.tiktokSound : add.tiktokSound,
     uploads: [...kept.uploads, ...add.uploads],
   };
 }

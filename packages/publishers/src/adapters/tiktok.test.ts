@@ -260,6 +260,20 @@ describe("TikTok publish", () => {
     expect(init.post_info.privacy_level).toBe("PUBLIC_TO_EVERYONE");
   });
 
+  it("adds the picked TikTok sound to the post, and nothing when none was picked", async () => {
+    const f = publishRoutes(1000);
+    await adapter(f).publish(context, request({ options: { musicSoundId: "7584037896080918529" } }, 1000));
+    const init = f.callsTo("POST", `${API}/post/publish/video/init/`)[0]?.json() as { post_info: Record<string, unknown> };
+    expect(init.post_info.music_sound_info).toEqual({ music_sound_id: "7584037896080918529" });
+  });
+
+  it("validate() rejects a sound id TikTok would not give out", () => {
+    const a = adapter(fakeFetch());
+    expect(a.validate?.(request({ options: { musicSoundId: "-1" } })).map((i) => i.code)).toEqual(["invalid_option"]);
+    expect(a.validate?.(request({ options: { musicSoundId: 12 } })).map((i) => i.code)).toEqual(["invalid_option"]);
+    expect(a.validate?.(request({ options: { musicSoundId: "7584037896080918529" } }))).toEqual([]);
+  });
+
   it("validate() rejects carousels and over-long UTF-16 captions", () => {
     const a = adapter(fakeFetch());
     expect(a.validate?.(request({ format: "carousel" })).map((i) => i.code)).toEqual(["unsupported_format"]);
