@@ -303,7 +303,7 @@ export function VideoMaker({
             </div>
           </div>
           <p className="mt-3 text-xs text-muted">
-            The music is Amplivid&apos;s own, so you can post it anywhere. You can also pick &ldquo;No music&rdquo; and add a trending sound in the TikTok or YouTube app.
+            Videos start with no music. Calm and Upbeat are simple built-in music made by Amplivid, so they are safe to post anywhere. Press Play to hear one before you use it.
           </p>
         </section>
 
