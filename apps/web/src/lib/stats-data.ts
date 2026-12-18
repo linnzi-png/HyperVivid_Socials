@@ -186,7 +186,8 @@ async function syncComments(
   let summary: Record<string, unknown> = {};
   if (comments.length < COMMENTS_MIN_FOR_SUMMARY) {
     // Too few left to describe, so an old summary would describe comments that are gone.
-    summary = { comments_summary: null, comments_summary_key: null, comments_summarized_at: null };
+    // The time of the last summary stays, so comments coming back cannot buy a second one within the day.
+    summary = { comments_summary: null, comments_summary_key: null };
   } else if (
     aiWritingEnabled() &&
     commentsSummaryDue(
