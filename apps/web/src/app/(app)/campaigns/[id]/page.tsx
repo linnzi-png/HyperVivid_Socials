@@ -9,7 +9,10 @@ import { ui } from "@/components/app/ui";
 import { requireWorkspace } from "@/lib/auth";
 import { getCampaign, listIdeas, listPlannerPosts } from "@/lib/planner-data";
 import { listPosts } from "@/lib/posts";
+import { getTimeZone } from "@/lib/queue-data";
+import { loadResearch, researchReady } from "@/lib/research-data";
 import { CampaignActions, CampaignForm } from "../forms";
+import { Competitors } from "./competitors";
 
 export const metadata: Metadata = { title: "Campaign" };
 
@@ -19,10 +22,13 @@ async function Loaded({ params }: PageProps<"/campaigns/[id]">) {
   const { workspace } = await requireWorkspace();
   const campaign = await getCampaign(workspace.id, id);
   if (!campaign) notFound();
-  const [posts, plan, ideas] = await Promise.all([
+  const [posts, plan, ideas, research, ready, timeZone] = await Promise.all([
     listPosts(workspace.id, 100, { campaignId: id }),
     listPlannerPosts(workspace.id, { campaignId: id }),
     listIdeas(workspace.id, { campaignId: id }),
+    loadResearch(workspace.id, id),
+    researchReady(workspace.id),
+    getTimeZone(workspace.id),
   ]);
   const count = (state: string) => plan.filter((p) => p.state === state).length;
   const record = [
@@ -65,6 +71,8 @@ async function Loaded({ params }: PageProps<"/campaigns/[id]">) {
         </div>
         <IdeaList ideas={ideas} campaigns={[]} empty="No ideas for this campaign yet." showCampaign={false} />
       </section>
+
+      <Competitors campaignId={campaign.id} ready={ready} state={research.state} posts={research.posts} timeZone={timeZone} />
 
       <section className={ui.card}>
         <h2 className={`${ui.h2} mb-4`}>Campaign details</h2>

@@ -55,11 +55,13 @@ export const networkDataUses: readonly NetworkDataUse[] = [
     ],
     data: [
       "Your YouTube channel ID, channel name and profile image",
+      "Public videos by other channels that match a campaign's subject when you use competitor research, with their titles, public view, like and comment counts and the channel's public name and subscriber count (kept for up to 30 days)",
       "Your channel's videos and their titles, thumbnails and privacy status",
       "View, watch-time, like, comment and subscriber statistics for your channel and videos",
     ],
     uses: [
       "Show which YouTube channel is connected",
+      "Search YouTube for public videos on a campaign's subject when you ask for competitor research, and show you what is doing well",
       "Upload the videos and Shorts you choose, with the title, description, thumbnail and privacy setting you choose",
       "Show how your videos perform in your Amplivid stats",
     ],
