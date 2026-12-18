@@ -4,7 +4,7 @@ import { NETWORK_LABELS, type SocialNetwork } from "@hypervivid/core";
 import { isPublisherError, type AccountKind, type AuthTokens, type ConnectedAccount, type PublisherAdapter } from "@hypervivid/publishers";
 import { AI_DAILY_LIMIT } from "@/lib/ai/captions";
 import { aiWritingEnabled, summarizeComments } from "@/lib/ai/claude";
-import { cleanCommentsSummary } from "@/lib/ai/comments";
+import { COMMENTS_MIN_FOR_SUMMARY, cleanCommentsSummary } from "@/lib/ai/comments";
 import { tokenKey } from "@/lib/crypto";
 import { getAdapter } from "@/lib/networks";
 import { loadTokens, storeTokens } from "@/lib/publishing/store";
@@ -179,10 +179,13 @@ async function syncComments(
     .maybeSingle();
   if (readError) throw new Error(`Reading the comment summary: ${readError.message}`);
 
-  const summaryKey = createHash("sha256").update(comments.map((c) => c.remoteCommentId).sort().join("\n")).digest("hex");
+  // The words count too: an edited comment is a different thing to summarize.
+  const summaryKey = createHash("sha256")
+    .update(JSON.stringify(comments.map((c) => [c.remoteCommentId, c.text]).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0))))
+    .digest("hex");
   let summary: Record<string, unknown> = {};
-  if (comments.length === 0) {
-    // Nothing left to describe, so an old summary would describe comments that are gone.
+  if (comments.length < COMMENTS_MIN_FOR_SUMMARY) {
+    // Too few left to describe, so an old summary would describe comments that are gone.
     summary = { comments_summary: null, comments_summary_key: null, comments_summarized_at: null };
   } else if (
     aiWritingEnabled() &&
