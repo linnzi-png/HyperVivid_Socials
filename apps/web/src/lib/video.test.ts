@@ -155,7 +155,7 @@ describe("layoutScene", () => {
       const right = end.x + measure(end.text, end.font);
       expect(Math.abs((left + right) / 2 - VIDEO_WIDTH / 2)).toBeLessThanOrEqual(1);
     }
-    expect(layout.bar.x + layout.bar.width / 2).toBe(VIDEO_WIDTH / 2);
+    expect(layout.bar!.x + layout.bar!.width / 2).toBe(VIDEO_WIDTH / 2);
   });
 
   it("brings heading words in one by one, then the body", () => {
@@ -222,5 +222,35 @@ describe("layoutScene", () => {
 describe("formatFor", () => {
   it("makes a video for TikTok and YouTube and a carousel for the rest", () => {
     expect(["tiktok", "youtube", "linkedin", "instagram", "facebook"].map(formatFor)).toEqual(["video", "video", "carousel", "carousel", "carousel"]);
+  });
+});
+
+describe("layoutScene with graphics", () => {
+  const style = videoStyle("midnight");
+  const scene = { heading: "Stop *guessing* your price", body: "Look at three competitors first." };
+
+  it("puts an icon badge above the words in place of the bar, inside the clear part of the screen", () => {
+    const layout = layoutScene(measure, scene, { index: 1, total: 4, style, fonts, icon: "money" });
+    expect(layout.bar).toBeNull();
+    expect(layout.icon).toMatchObject({ id: "money", x: VIDEO_WIDTH / 2 });
+    const top = Math.min(...layout.lines.map((l) => l.y));
+    expect(layout.icon!.y + layout.icon!.radius).toBeLessThan(top - 40);
+    expect(layout.kicker!.y).toBeLessThan(layout.icon!.y - layout.icon!.radius);
+    expect(layout.kicker!.y).toBeGreaterThan(SAFE.top);
+    expect(layout.fits).toBe(true);
+  });
+
+  it("says how wide the accent words are, for the highlight under them, and nothing for the rest", () => {
+    const layout = layoutScene(measure, scene, { index: 0, total: 4, style, fonts, icon: "money" });
+    const word = layout.lines.find((l) => l.text === "guessing")!;
+    expect(word.strong).toEqual({ width: measure("guessing", word.font), size: Number(/(\d+)px/.exec(word.font)![1]) });
+    expect(layout.lines.find((l) => l.text === "Stop")!.strong).toBeUndefined();
+  });
+
+  it("keeps the bar and no icon when graphics are off", () => {
+    const layout = layoutScene(measure, scene, { index: 0, total: 4, style, fonts });
+    expect(layout.icon).toBeNull();
+    expect(layout.bar).not.toBeNull();
+    expect(layout.lines.every((l) => l.strong === undefined)).toBe(true);
   });
 });

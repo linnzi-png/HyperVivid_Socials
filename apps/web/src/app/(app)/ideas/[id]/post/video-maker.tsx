@@ -22,6 +22,7 @@ import {
   videoSeconds,
   type SceneLayout,
 } from "@/lib/video";
+import { sceneIcons } from "@/lib/video-graphics";
 import { MUSIC_LABELS, MUSIC_MOODS, renderMusic, type MusicMood } from "@/lib/video-music";
 import type { TikTokSound } from "@/lib/tiktok-sound";
 import { TikTokSoundPicker } from "./tiktok-sound-picker";
@@ -34,6 +35,8 @@ interface Look {
   /** The creator's own accent color, or "" for the design's. */
   accent: string;
   footer: string;
+  /** Icons, floating shapes, counting numbers and the sweep between scenes. */
+  graphics: boolean;
 }
 
 export interface VideoStart {
@@ -57,7 +60,10 @@ async function layoutAll(scenes: readonly Slide[], look: Look): Promise<SceneLay
     return ctx.measureText(text).width;
   };
   const style = videoStyle(look.styleId);
-  return scenes.map((scene, index) => layoutScene(measure, scene, { index, total: scenes.length, style, accent: look.accent, footer: look.footer, fonts }));
+  const icons = look.graphics ? sceneIcons(scenes) : [];
+  return scenes.map((scene, index) =>
+    layoutScene(measure, scene, { index, total: scenes.length, style, accent: look.accent, footer: look.footer, fonts, icon: icons[index] }),
+  );
 }
 
 export function VideoMaker({
@@ -74,7 +80,7 @@ export function VideoMaker({
   const [scenes, setScenes] = useState<Slide[]>(initial.scenes);
   const [caption, setCaption] = useState(initial.caption);
   const [title, setTitle] = useState(initial.title);
-  const [look, setLook] = useState<Look>({ styleId: VIDEO_STYLES[0]!.id, accent: "", footer: "" });
+  const [look, setLook] = useState<Look>({ styleId: VIDEO_STYLES[0]!.id, accent: "", footer: "", graphics: true });
   const [mood, setMood] = useState<MusicMood>("none");
   const [sound, setSound] = useState<TikTokSound | null>(null);
   const [layouts, setLayouts] = useState<SceneLayout[]>([]);
@@ -306,6 +312,20 @@ export function VideoMaker({
               />
             </div>
           </div>
+          <label className="mt-4 flex items-start gap-2 text-sm text-body">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={look.graphics}
+              onChange={(e) => setLook((l) => ({ ...l, graphics: e.target.checked }))}
+            />
+            <span>
+              Animated graphics
+              <span className="block text-xs text-muted">
+                An icon picked from each scene&apos;s words, floating shapes, a highlight under your starred words, numbers that count up and a sweep of color between scenes.
+              </span>
+            </span>
+          </label>
           <p className="mt-3 text-xs text-muted">
             Videos start with no music. Calm and Upbeat are simple built-in music made by Amplivid, so they are safe to post anywhere. Press Play to hear one before you use it.
           </p>
