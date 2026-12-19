@@ -154,6 +154,9 @@ export function plainText(text: string): string {
   return text.replace(/\*/g, "").replace(/\s+/g, " ").trim();
 }
 
+/** A piece of a scene's text. A heading word shown in the accent color also says how wide and tall it is, for the highlight drawn behind it. */
+export type SceneLine = TextOp & { order: number; strong?: { width: number; size: number } };
+
 export interface SceneLayout {
   background: SlideStyle["background"];
   backdrop: VideoStyle["backdrop"];
@@ -162,11 +165,13 @@ export interface SceneLayout {
   /** The color of the main text, also used for the parts of the progress bar not yet reached. */
   ink: string;
   /** The scene's number above the text, on the scenes between the hook and the closing ask. */
-  kicker: (TextOp & { order: number }) | null;
-  /** The accent bar above the text. It grows from its middle with the first word. */
-  bar: { x: number; y: number; width: number; height: number };
+  kicker: SceneLine | null;
+  /** The accent bar above the text. It grows from its middle with the first word. Null when an icon takes its place. */
+  bar: { x: number; y: number; width: number; height: number } | null;
+  /** The scene's picture above the text, by its middle. Null when graphics are off. */
+  icon: { id: string; x: number; y: number; radius: number } | null;
   /** Every piece of text with the order it comes in: heading words one by one, then body lines. */
-  lines: (TextOp & { order: number })[];
+  lines: SceneLine[];
   /** The name or handle at the foot of every scene. It does not move. */
   footer: TextOp | null;
   /** False when the words are too many for one screen even at the smallest text size. */
@@ -179,6 +184,8 @@ export interface SceneLayout {
 export const SAFE = { top: 260, bottom: 400, side: 140 };
 const SCALES = [1, 0.9, 0.8, 0.7, 0.62, 0.54];
 const CENTER = VIDEO_WIDTH / 2;
+/** The round badge a scene's icon sits in. */
+const ICON_RADIUS = 108;
 /** Each heading word arrives this many line-steps after the one before. */
 const WORD_STEP = 0.6;
 
@@ -205,14 +212,16 @@ function wrapWords(measure: Measure, words: readonly HeadingWord[], font: string
 export function layoutScene(
   measure: Measure,
   scene: Slide,
-  opts: { index: number; total?: number; style: SlideStyle | VideoStyle; accent?: string; footer?: string; fonts: SlideFonts },
+  opts: { index: number; total?: number; style: SlideStyle | VideoStyle; accent?: string; footer?: string; fonts: SlideFonts; icon?: string },
 ): SceneLayout {
   const { style, fonts } = opts;
   const accent = (opts.accent && hexColor(opts.accent)) || style.accent;
   const width = VIDEO_WIDTH - SAFE.side * 2;
   // Numbered: the scenes between the hook and the closing ask.
   const numbered = opts.index > 0 && opts.total !== undefined && opts.index < opts.total - 1;
-  const above = (numbered ? 84 : 0) + 64; // The number, then the bar and the gap under it.
+  // The number, then the icon or the bar, and the gap under it.
+  const mark = opts.icon ? ICON_RADIUS * 2 + 48 : 64;
+  const above = (numbered ? (opts.icon ? 104 : 84) : 0) + mark;
   const footer = opts.footer?.trim() ? clip(opts.footer.trim(), 40) : "";
   // The name sits on the last clear line above the apps' own caption, so it is never covered.
   const below = footer ? 88 : 0;
@@ -252,7 +261,16 @@ export function layoutScene(
     const text = line.map((w) => w.text).join(" ");
     let x = CENTER - measure(text, headingFont) / 2;
     line.forEach((word, i) => {
-      lines.push({ text: word.text, x: Math.round(x), y: baseline, font: headingFont, color: word.strong ? accent : style.heading, align: "left", order });
+      lines.push({
+        text: word.text,
+        x: Math.round(x),
+        y: baseline,
+        font: headingFont,
+        color: word.strong ? accent : style.heading,
+        align: "left",
+        order,
+        ...(word.strong && opts.icon ? { strong: { width: Math.round(measure(word.text, headingFont)), size: fit.headingSize } } : {}),
+      });
       // The next word starts where this one and its space end, measured together so letter fitting between them is kept.
       x = CENTER - measure(text, headingFont) / 2 + measure(`${line.slice(0, i + 1).map((w) => w.text).join(" ")} `, headingFont);
       order = Math.round((order + WORD_STEP) * 10) / 10;
@@ -276,9 +294,10 @@ export function layoutScene(
     second: video?.second ?? accent,
     ink: style.heading,
     kicker: numbered
-      ? { text: kickerText, x: Math.round(CENTER - measure(kickerText, kickerFont) / 2), y: Math.round(top - 84), font: kickerFont, color: accent, align: "left", order: 0 }
+      ? { text: kickerText, x: Math.round(CENTER - measure(kickerText, kickerFont) / 2), y: Math.round(top - mark - (opts.icon ? 40 : 20)), font: kickerFont, color: accent, align: "left", order: 0 }
       : null,
-    bar: { x: CENTER - 70, y: Math.round(top - 44), width: 140, height: 12 },
+    bar: opts.icon ? null : { x: CENTER - 70, y: Math.round(top - 44), width: 140, height: 12 },
+    icon: opts.icon ? { id: opts.icon, x: CENTER, y: Math.round(top - 48 - ICON_RADIUS), radius: ICON_RADIUS } : null,
     lines,
     footer: footer
       ? { text: footer, x: Math.round(CENTER - measure(footer, footerFont) / 2), y: VIDEO_HEIGHT - SAFE.bottom - 12, font: footerFont, color: style.muted, align: "left" }

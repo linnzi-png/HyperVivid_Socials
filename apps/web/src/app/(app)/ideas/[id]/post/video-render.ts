@@ -1,5 +1,6 @@
 import { fillBackground } from "@/lib/slide-canvas";
-import { SAFE, VIDEO_FPS, VIDEO_HEIGHT, VIDEO_WIDTH, frameCount, lineMotion, sceneAt, type SceneLayout, type SceneTime } from "@/lib/video";
+import { SAFE, VIDEO_FPS, VIDEO_HEIGHT, VIDEO_WIDTH, easeOut, frameCount, lineMotion, sceneAt, type SceneLayout, type SceneTime } from "@/lib/video";
+import { countText, pop, sceneIcon, sweep } from "@/lib/video-graphics";
 
 /** Drawing and encoding an idea video. Browser only. */
 
@@ -66,6 +67,98 @@ function paintBackdrop(ctx: Ctx, layout: SceneLayout, seconds: number): void {
   }
 }
 
+/** Small outlined shapes that float up the picture, each at its own pace. Their places come from their number alone, so a frame always comes out the same. */
+function paintShapes(ctx: Ctx, layout: SceneLayout, seconds: number): void {
+  const H = VIDEO_HEIGHT;
+  ctx.lineWidth = 6;
+  ctx.lineCap = "round";
+  for (let i = 0; i < 12; i++) {
+    const seed = Math.sin((i + 1) * 12.9898) * 43758.5453;
+    const spot = seed - Math.floor(seed);
+    const size = 26 + ((i * 17) % 34);
+    const x = 60 + spot * (VIDEO_WIDTH - 120) + Math.sin(seconds * 0.6 + i) * 22;
+    const travel = H + 200;
+    const y = H + 100 - ((((spot * travel + seconds * (26 + (i % 5) * 9)) % travel) + travel) % travel);
+    ctx.globalAlpha = 0.2;
+    ctx.strokeStyle = i % 3 === 0 ? layout.second : i % 3 === 1 ? layout.accent : layout.ink;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(seconds * (0.25 + (i % 4) * 0.1) + i);
+    ctx.beginPath();
+    if (i % 4 === 0) ctx.arc(0, 0, size / 2, 0, Math.PI * 2);
+    else if (i % 4 === 1) {
+      ctx.moveTo(-size / 2, 0);
+      ctx.lineTo(size / 2, 0);
+      ctx.moveTo(0, -size / 2);
+      ctx.lineTo(0, size / 2);
+    } else if (i % 4 === 2) ctx.rect(-size / 2, -size / 2, size, size);
+    else {
+      ctx.moveTo(0, -size / 2);
+      ctx.lineTo(size / 2, size / 2);
+      ctx.lineTo(-size / 2, size / 2);
+      ctx.closePath();
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+}
+
+/** The scene's icon in its badge: it pops in, a ring draws itself around it, and it bobs gently while the scene is up. */
+function paintIcon(ctx: Ctx, layout: SceneLayout, icon: NonNullable<SceneLayout["icon"]>, into: number, alpha: number, seconds: number): void {
+  const arrived = Math.min(1, into / 0.55);
+  const scale = pop(arrived);
+  if (scale <= 0 || alpha <= 0) return;
+  ctx.save();
+  ctx.translate(icon.x, icon.y + Math.sin(seconds * 1.6) * 8);
+  ctx.scale(scale, scale);
+  ctx.globalAlpha = alpha * 0.2;
+  ctx.fillStyle = layout.accent;
+  ctx.beginPath();
+  ctx.arc(0, 0, icon.radius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = layout.accent;
+  ctx.lineWidth = 8;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  const turn = -Math.PI / 2 + seconds * 0.5;
+  ctx.arc(0, 0, icon.radius, turn, turn + Math.PI * 2 * easeOut((into - 0.1) / 0.8) * 0.82);
+  ctx.stroke();
+  // The drawing is on a 24 by 24 grid: scaled to fill a little over half the badge.
+  const unit = (icon.radius * 1.1) / 24;
+  ctx.scale(unit, unit);
+  ctx.translate(-12, -12);
+  ctx.lineWidth = 1.9;
+  ctx.strokeStyle = layout.ink;
+  for (const path of sceneIcon(icon.id).paths) ctx.stroke(new Path2D(path));
+  ctx.restore();
+  ctx.globalAlpha = 1;
+}
+
+/** The slanted sweep of color that closes one scene and opens the next. */
+function paintSweep(ctx: Ctx, layout: SceneLayout, cover: { from: number; to: number }): void {
+  const slant = 260;
+  const span = VIDEO_WIDTH + slant * 2;
+  const from = -slant + cover.from * span;
+  const to = -slant + cover.to * span;
+  const band = (start: number, end: number, color: string) => {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(start, 0);
+    ctx.lineTo(end, 0);
+    ctx.lineTo(end - slant, VIDEO_HEIGHT);
+    ctx.lineTo(start - slant, VIDEO_HEIGHT);
+    ctx.closePath();
+    ctx.fill();
+  };
+  band(from, to, layout.accent);
+  // A stripe of the second color rides the moving edge.
+  if (cover.from > 0) band(from, Math.min(to, from + 70), layout.second);
+  else band(Math.max(from, to - 70), to, layout.second);
+}
+
 /** One short bar per scene across the top, like a story: the scenes done are filled and the current one fills as it plays. */
 function paintProgress(ctx: Ctx, layout: SceneLayout, times: readonly SceneTime[], seconds: number): void {
   const gap = 12;
@@ -96,6 +189,7 @@ export function paintFrame(ctx: Ctx, layouts: readonly SceneLayout[], times: rea
   }
   fillBackground(ctx, layout.background, VIDEO_WIDTH, VIDEO_HEIGHT);
   paintBackdrop(ctx, layout, seconds);
+  if (layout.icon) paintShapes(ctx, layout, seconds);
   paintProgress(ctx, layout, times, seconds);
 
   const last = now.index === times.length - 1;
@@ -110,21 +204,36 @@ export function paintFrame(ctx: Ctx, layouts: readonly SceneLayout[], times: rea
   const lead = lineMotion(0, now.into, now.left, last);
   ctx.globalAlpha = lead.alpha;
   ctx.fillStyle = layout.accent;
-  const grown = layout.bar.width * (1 - lead.rise / 48);
-  ctx.fillRect(layout.bar.x + (layout.bar.width - grown) / 2, layout.bar.y, grown, layout.bar.height);
+  if (layout.bar) {
+    const grown = layout.bar.width * (1 - lead.rise / 48);
+    ctx.fillRect(layout.bar.x + (layout.bar.width - grown) / 2, layout.bar.y, grown, layout.bar.height);
+  }
+  if (layout.icon) paintIcon(ctx, layout, layout.icon, now.into, last ? 1 : Math.min(1, now.left / 0.3), seconds);
 
   ctx.textBaseline = "alphabetic";
   ctx.textAlign = "left";
   for (const line of layout.kicker ? [layout.kicker, ...layout.lines] : layout.lines) {
     const motion = lineMotion(line.order, now.into, now.left, last);
     if (motion.alpha <= 0) continue;
+    // How far this piece is into its own entrance, for what follows the fade: the highlight and the count.
+    const since = now.into - line.order * 0.09;
+    if (line.strong) {
+      // A highlighter stroke runs under the word from left to right just after it lands.
+      const drawn = easeOut((since - 0.15) / 0.5);
+      ctx.globalAlpha = motion.alpha * 0.28;
+      ctx.fillStyle = line.color;
+      ctx.fillRect(line.x - 6, line.y + motion.rise - line.strong.size * 0.3, (line.strong.width + 12) * drawn, line.strong.size * 0.42);
+    }
     ctx.globalAlpha = motion.alpha;
     ctx.font = line.font;
     ctx.fillStyle = line.color;
-    ctx.fillText(line.text, line.x, line.y + motion.rise);
+    const text = line.strong ? countText(line.text, easeOut(since / 0.9)) : line.text;
+    ctx.fillText(text, line.x, line.y + motion.rise);
   }
   ctx.restore();
   ctx.globalAlpha = 1;
+  const cover = layout.icon ? sweep(now.index, now.into, now.left, last) : null;
+  if (cover) paintSweep(ctx, layout, cover);
   if (layout.footer) {
     ctx.font = layout.footer.font;
     ctx.fillStyle = layout.footer.color;
