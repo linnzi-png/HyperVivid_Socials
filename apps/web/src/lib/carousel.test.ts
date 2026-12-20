@@ -135,7 +135,57 @@ describe("layoutSlide", () => {
 
   it("uses the creator's accent color when it is a valid color", () => {
     const opts = { index: 0, total: 1, style, fonts };
-    expect(layoutSlide(measure, { heading: "Hi", body: "" }, { ...opts, accent: "#FF0000" }).bar.color).toBe("#ff0000");
-    expect(layoutSlide(measure, { heading: "Hi", body: "" }, { ...opts, accent: "nope" }).bar.color).toBe(style.accent);
+    expect(layoutSlide(measure, { heading: "Hi", body: "" }, { ...opts, accent: "#FF0000" }).bar!.color).toBe("#ff0000");
+    expect(layoutSlide(measure, { heading: "Hi", body: "" }, { ...opts, accent: "nope" }).bar!.color).toBe(style.accent);
+  });
+
+  it("draws no graphics unless an icon is asked for", () => {
+    const layout = layoutSlide(measure, { heading: "Hi", body: "" }, { index: 1, total: 3, style, fonts });
+    expect(layout.icon).toBeNull();
+    expect(layout.glow).toBeNull();
+    expect(layout.shapes).toEqual([]);
+    expect(layout.bar).not.toBeNull();
+  });
+
+  it("puts an icon badge above the text in place of the bar", () => {
+    const slide = { heading: "Plan your week", body: "Batch the filming on one day so the rest is editing." };
+    const layout = layoutSlide(measure, slide, { index: 1, total: 5, style, fonts, icon: "clock", accent: "#ff0000" });
+    expect(layout.bar).toBeNull();
+    expect(layout.icon).toMatchObject({ id: "clock", x: 96 + 84, radius: 84, color: "#ff0000", ink: style.heading });
+    const firstLine = layout.text[0]!;
+    const size = Number(/(\d+)px/.exec(firstLine.font)![1]);
+    // The whole badge is on the slide and clear of the first line of words.
+    expect(layout.icon!.y - layout.icon!.radius).toBeGreaterThanOrEqual(96);
+    expect(layout.icon!.y + layout.icon!.radius).toBeLessThan(firstLine.y - size);
+  });
+
+  it("gives the cover a larger badge", () => {
+    const radius = (index: number) => layoutSlide(measure, { heading: "Hi", body: "" }, { index, total: 3, style, fonts, icon: "spark" }).icon!.radius;
+    expect(radius(0)).toBe(96);
+    expect(radius(1)).toBe(84);
+  });
+
+  it("keeps the shapes level with the badge, to its right and on the slide", () => {
+    const layout = layoutSlide(measure, { heading: "Hi", body: "Some words." }, { index: 2, total: 4, style, fonts, icon: "bulb" });
+    const icon = layout.icon!;
+    expect(layout.shapes).toHaveLength(4);
+    for (const shape of layout.shapes) {
+      expect(shape.x - shape.size).toBeGreaterThan(icon.x + icon.radius);
+      expect(shape.x + shape.size).toBeLessThan(SLIDE_WIDTH);
+      // Even turned corner-up, a shape stays within the height of the badge.
+      expect(Math.abs(shape.y - icon.y) + shape.size * 0.71).toBeLessThanOrEqual(icon.radius);
+    }
+  });
+
+  it("varies the shapes from slide to slide", () => {
+    const kinds = (index: number) => layoutSlide(measure, { heading: "Hi", body: "" }, { index, total: 4, style, fonts, icon: "bulb" }).shapes.map((s) => s.kind);
+    expect(kinds(1)).not.toEqual(kinds(2));
+  });
+
+  it("still says when the words are too many, with the badge taking room", () => {
+    const opts = { index: 1, total: 2, style, fonts, icon: "check" };
+    const lines = Array.from({ length: 60 }, (_, i) => `Line ${i}`).join("\n");
+    expect(layoutSlide(measure, { heading: "Checklist", body: lines }, opts).fits).toBe(false);
+    expect(layoutSlide(measure, { heading: "Checklist", body: "Three short tips." }, opts).fits).toBe(true);
   });
 });

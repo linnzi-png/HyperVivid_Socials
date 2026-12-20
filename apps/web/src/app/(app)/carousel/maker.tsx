@@ -16,11 +16,11 @@ import {
   splitScript,
   tidySlides,
   type Slide,
-  type SlideLayout,
 } from "@/lib/carousel";
 import type { ComposeDraft } from "@/lib/compose-draft";
 import { handToComposer } from "@/lib/compose-handover";
-import { fillBackground, loadFonts, pageFonts } from "@/lib/slide-canvas";
+import { loadFonts, pageFonts, paintSlide } from "@/lib/slide-canvas";
+import { sceneIcons } from "@/lib/video-graphics";
 import { createClient } from "@/lib/supabase/client";
 import { scriptToSlides } from "./actions";
 
@@ -29,23 +29,20 @@ interface Look {
   /** The creator's own accent color, or "" for the style's. */
   accent: string;
   footer: string;
-}
-
-function paint(ctx: CanvasRenderingContext2D, layout: SlideLayout) {
-  fillBackground(ctx, layout.background, SLIDE_WIDTH, SLIDE_HEIGHT);
-  ctx.fillStyle = layout.bar.color;
-  ctx.fillRect(layout.bar.x, layout.bar.y, layout.bar.width, layout.bar.height);
-  for (const op of layout.text) {
-    ctx.font = op.font;
-    ctx.fillStyle = op.color;
-    ctx.textAlign = op.align;
-    ctx.textBaseline = "alphabetic";
-    ctx.fillText(op.text, op.x, op.y);
-  }
+  /** Icons and shapes on every slide. */
+  graphics: boolean;
 }
 
 /** Draws one slide on a canvas at full size, once the fonts it uses have loaded. */
-async function drawSlide(canvas: HTMLCanvasElement, slide: Slide, index: number, total: number, look: Look): Promise<{ fits: boolean } | null> {
+async function drawSlide(
+  canvas: HTMLCanvasElement,
+  slide: Slide,
+  index: number,
+  total: number,
+  look: Look,
+  /** The slide's icon, or undefined for a slide without graphics. */
+  icon: string | undefined,
+): Promise<{ fits: boolean } | null> {
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
   const fonts = pageFonts();
@@ -54,25 +51,25 @@ async function drawSlide(canvas: HTMLCanvasElement, slide: Slide, index: number,
     ctx.font = font;
     return ctx.measureText(text).width;
   };
-  const layout = layoutSlide(measure, slide, { index, total, style: slideStyle(look.styleId), accent: look.accent, footer: look.footer, fonts });
-  paint(ctx, layout);
+  const layout = layoutSlide(measure, slide, { index, total, style: slideStyle(look.styleId), accent: look.accent, footer: look.footer, fonts, icon });
+  paintSlide(ctx, layout);
   return { fits: layout.fits };
 }
 
-function SlidePreview({ slide, index, total, look }: { slide: Slide; index: number; total: number; look: Look }) {
+function SlidePreview({ slide, index, total, look, icon }: { slide: Slide; index: number; total: number; look: Look; icon: string | undefined }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [tooLong, setTooLong] = useState(false);
   useEffect(() => {
     let current = true;
     if (ref.current) {
-      void drawSlide(ref.current, slide, index, total, look).then((drawn) => {
+      void drawSlide(ref.current, slide, index, total, look, icon).then((drawn) => {
         if (current) setTooLong(drawn !== null && !drawn.fits);
       });
     }
     return () => {
       current = false;
     };
-  }, [slide, index, total, look]);
+  }, [slide, index, total, look, icon]);
   return (
     <>
       <canvas
@@ -127,7 +124,7 @@ export function CarouselMaker({
   const [count, setCount] = useState(0); // 0 lets the AI decide.
   const [slides, setSlides] = useState<Slide[]>(initial?.slides ?? []);
   const [caption, setCaption] = useState(initial?.caption ?? "");
-  const [look, setLook] = useState<Look>({ styleId: SLIDE_STYLES[0]!.id, accent: "", footer: "" });
+  const [look, setLook] = useState<Look>({ styleId: SLIDE_STYLES[0]!.id, accent: "", footer: "", graphics: true });
   const [error, setError] = useState<string | null>(null);
   const [writing, startWriting] = useTransition();
   const [sending, setSending] = useState(false);
@@ -179,8 +176,9 @@ export function CarouselMaker({
       const canvas = document.createElement("canvas");
       canvas.width = SLIDE_WIDTH;
       canvas.height = SLIDE_HEIGHT;
+      const readyIcons = look.graphics ? sceneIcons(ready) : [];
       for (const [i, slide] of ready.entries()) {
-        const drawn = await drawSlide(canvas, slide, i, ready.length, look);
+        const drawn = await drawSlide(canvas, slide, i, ready.length, look, readyIcons[i]);
         const picture = drawn ? await toJpeg(canvas) : null;
         if (!picture) throw new Error("This browser couldn't make the slide pictures.");
         if (!drawn?.fits) throw new Error(`Slide ${i + 1} has too many words to fit. Shorten it, or move some to a new slide.`);
@@ -212,6 +210,8 @@ export function CarouselMaker({
   }
 
   const style = slideStyle(look.styleId);
+  // One icon per slide, picked from the slide's own words.
+  const icons = look.graphics ? sceneIcons(slides) : [];
   const accentValid = !look.accent || hexColor(look.accent) !== null;
 
   return (
@@ -327,6 +327,15 @@ export function CarouselMaker({
                   placeholder="@yourname"
                 />
               </div>
+              <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm font-semibold text-body">
+                <input
+                  type="checkbox"
+                  className="size-5"
+                  checked={look.graphics}
+                  onChange={(e) => setLook((l) => ({ ...l, graphics: e.target.checked }))}
+                />
+                Icons and shapes
+              </label>
             </div>
           </section>
 
@@ -335,7 +344,7 @@ export function CarouselMaker({
             <ol className="grid gap-4 sm:grid-cols-2">
               {slides.map((slide, i) => (
                 <li key={i} className={`${ui.card} space-y-3`}>
-                  <SlidePreview slide={slide} index={i} total={slides.length} look={look} />
+                  <SlidePreview slide={slide} index={i} total={slides.length} look={look} icon={icons[i]} />
                   <div>
                     <label htmlFor={`heading-${i}`} className={ui.label}>Slide {i + 1} heading</label>
                     <input

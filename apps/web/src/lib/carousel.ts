@@ -129,10 +129,27 @@ export interface TextOp {
   align: "left" | "right";
 }
 
+/** A small outlined shape drawn faintly behind a slide's words. */
+export interface SlideShape {
+  kind: "circle" | "plus" | "square" | "triangle";
+  /** The shape's center. */
+  x: number;
+  y: number;
+  size: number;
+  /** How far it is turned, in radians. */
+  turn: number;
+  color: string;
+}
+
 export interface SlideLayout {
   background: SlideStyle["background"];
-  /** The accent bar above the text. */
-  bar: { x: number; y: number; width: number; height: number; color: string };
+  /** The accent bar above the text. Null when an icon takes its place. */
+  bar: { x: number; y: number; width: number; height: number; color: string } | null;
+  /** The icon badge above the text, by its center. Null on a slide without graphics. */
+  icon: { id: string; x: number; y: number; radius: number; color: string; ink: string } | null;
+  /** A soft circle of the accent color in the top right corner, behind everything else. */
+  glow: { x: number; y: number; radius: number; color: string } | null;
+  shapes: SlideShape[];
   text: TextOp[];
   /** False when the words are too many for the slide even at the smallest text size. */
   fits: boolean;
@@ -148,6 +165,25 @@ export interface SlideFonts {
 const PAD = 96;
 const FOOTER = 110;
 const SCALES = [1, 0.9, 0.8, 0.7, 0.62, 0.54, 0.46];
+/** The room between the icon badge and the first line of text. */
+const ICON_GAP = 44;
+const SHAPE_KINDS = ["circle", "plus", "square", "triangle"] as const;
+
+/**
+ * The shapes scattered to the right of a slide's icon badge, level with it, where
+ * no words go. Each slide turns and orders them differently so a carousel doesn't
+ * repeat itself.
+ */
+function slideShapes(index: number, row: number, colors: readonly string[]): SlideShape[] {
+  return [430, 600, 770, 925].map((x, i) => ({
+    kind: SHAPE_KINDS[(i + index) % SHAPE_KINDS.length]!,
+    x,
+    y: Math.round(row + ((i + index) % 2 ? 34 : -34)),
+    size: 30 + ((i * 17 + index * 7) % 23),
+    turn: ((i * 37 + index * 23) % 90) * (Math.PI / 180),
+    color: colors[(i + index) % colors.length]!,
+  }));
+}
 
 /**
  * Where every piece of a slide goes. Text starts large and steps down in size
@@ -156,12 +192,25 @@ const SCALES = [1, 0.9, 0.8, 0.7, 0.62, 0.54, 0.46];
 export function layoutSlide(
   measure: Measure,
   slide: Slide,
-  opts: { index: number; total: number; style: SlideStyle; accent?: string; footer?: string; fonts: SlideFonts },
+  opts: {
+    index: number;
+    total: number;
+    style: SlideStyle;
+    accent?: string;
+    footer?: string;
+    fonts: SlideFonts;
+    /** The id of the icon to draw above the text. With one, the slide also gets its shapes and glow. */
+    icon?: string;
+  },
 ): SlideLayout {
   const { style, fonts } = opts;
   const accent = (opts.accent && hexColor(opts.accent)) || style.accent;
   const width = SLIDE_WIDTH - PAD * 2;
-  const available = SLIDE_HEIGHT - PAD * 2 - FOOTER - 48;
+  // The cover's badge is a little larger, like its heading.
+  const radius = opts.icon ? (opts.index === 0 ? 96 : 84) : 0;
+  // What sits above the text: the icon badge, or the accent bar.
+  const mark = opts.icon ? radius * 2 + ICON_GAP : 48;
+  const available = SLIDE_HEIGHT - PAD * 2 - FOOTER - mark;
   // The first slide is the cover: its heading is set larger.
   const base = opts.index === 0 ? { heading: 96, body: 46 } : { heading: 72, body: 44 };
 
@@ -178,7 +227,7 @@ export function layoutSlide(
   }
 
   const text: TextOp[] = [];
-  const top = PAD + 48 + Math.max(0, (available - fit.height) / 2);
+  const top = PAD + mark + Math.max(0, (available - fit.height) / 2);
   let y = top;
   for (const line of fit.headingLines) {
     y += fit.headingSize * 1.16;
@@ -196,9 +245,13 @@ export function layoutSlide(
   if (footer) text.push({ text: clip(footer, 40), x: PAD, y: footerY, font: footerFont, color: style.muted, align: "left" });
   text.push({ text: `${opts.index + 1} / ${opts.total}`, x: SLIDE_WIDTH - PAD, y: footerY, font: footerFont, color: style.muted, align: "right" });
 
+  const row = Math.round(top - ICON_GAP - radius);
   return {
     background: style.background,
-    bar: { x: PAD, y: Math.round(top - 40), width: 120, height: 12, color: accent },
+    bar: opts.icon ? null : { x: PAD, y: Math.round(top - 40), width: 120, height: 12, color: accent },
+    icon: opts.icon ? { id: opts.icon, x: PAD + radius, y: row, radius, color: accent, ink: style.heading } : null,
+    glow: opts.icon ? { x: SLIDE_WIDTH - 30, y: 40, radius: 250, color: accent } : null,
+    shapes: opts.icon ? slideShapes(opts.index, row, [accent, style.heading, style.muted]) : [],
     text,
     fits: fit.height <= available,
   };
