@@ -234,6 +234,7 @@ export function ShippedMaker({ accounts, campaigns }: { accounts: ShippedAccount
                         onChange={(e) => patch(card.network, { title: e.target.value })}
                         maxLength={SHIPPED_TITLE_MAX}
                         className={ui.input}
+                        disabled={card.answer.state === "saving"}
                       />
                     </div>
                   ) : null}
@@ -245,6 +246,7 @@ export function ShippedMaker({ accounts, campaigns }: { accounts: ShippedAccount
                       onChange={(e) => patch(card.network, { caption: e.target.value })}
                       rows={7}
                       className={ui.input}
+                      disabled={card.answer.state === "saving"}
                     />
                     <p className={`mt-1.5 text-xs ${over ? "text-spectrum-red" : "text-muted"}`}>
                       {count.toLocaleString("en-US")} of {first.captionLimit.toLocaleString("en-US")} characters
@@ -262,6 +264,7 @@ export function ShippedMaker({ accounts, campaigns }: { accounts: ShippedAccount
                         value={card.when}
                         onChange={(e) => patch(card.network, { when: e.target.value as When })}
                         className={ui.input}
+                        disabled={card.answer.state === "saving"}
                       >
                         {choices.map((w) => (
                           <option key={w} value={w}>
