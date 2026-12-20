@@ -7,6 +7,7 @@ import { buildCommentsPrompt, cleanCommentsSummary, commentsOutput, type Comment
 import type { CompetitorPost, ResearchInsights } from "../research";
 import { buildInsightsPrompt, buildSearchTermsPrompt, cleanInsights, insightsOutput, searchTermsOutput, type ResearchBrief } from "./research";
 import { buildIdeaPostPrompt, cleanIdeaPost, ideaPostOutput, type IdeaPost, type IdeaPostBrief } from "./idea-post";
+import { buildShippedPrompt, cleanShipped, shippedOutput, type ShippedDraft, type ShippedRequest } from "./shipped";
 import { buildCaptionPrompt, captionLimit, captionOptions, cleanOptions, type CaptionRequest } from "./captions";
 
 /** AI writing is offered only when the server has an Anthropic API key. */
@@ -118,4 +119,22 @@ export async function writeResearchInsights(brief: ResearchBrief, posts: readonl
   });
   if (response.stop_reason === "refusal") return null;
   return cleanInsights(response.parsed_output);
+}
+
+export type ShippedResult = { ok: true; drafts: ShippedDraft[] } | { ok: false; reason: "refused" | "empty" };
+
+/** Asks Claude for one announcement draft per network from what the creator shipped. Throws on network and API errors. */
+export async function writeShipped(request: ShippedRequest): Promise<ShippedResult> {
+  const client = new Anthropic({ maxRetries: 2, timeout: 60_000 });
+  const { system, user } = buildShippedPrompt(request);
+  const response = await client.messages.parse({
+    model: process.env.AI_WRITING_MODEL || "claude-sonnet-5-5",
+    max_tokens: 6000,
+    system,
+    messages: [{ role: "user", content: user }],
+    output_config: { effort: "low", format: zodOutputFormat(shippedOutput) },
+  });
+  if (response.stop_reason === "refusal") return { ok: false, reason: "refused" };
+  const drafts = cleanShipped(request, response.parsed_output);
+  return drafts.length ? { ok: true, drafts } : { ok: false, reason: "empty" };
 }
