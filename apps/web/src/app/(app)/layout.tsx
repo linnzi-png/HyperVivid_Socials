@@ -11,6 +11,7 @@ const nav = [
   { href: "/posts", label: "Posts" },
   { href: "/queue", label: "Queue" },
   { href: "/analysis", label: "Analysis" },
+  { href: "/boost", label: "Boost" },
   { href: "/campaigns", label: "Campaigns" },
   { href: "/ideas", label: "Ideas" },
   { href: "/accounts", label: "Accounts" },

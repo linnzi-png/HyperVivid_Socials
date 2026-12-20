@@ -38,6 +38,7 @@ import type {
   PublishResult,
   PublisherAdapter,
   PostMetrics,
+  PostedComment,
   RemoteComment,
   RemotePost,
   ValidationIssue,
@@ -86,6 +87,8 @@ const MAX_DESCRIPTION_BYTES = 5000;
 const VIDEO_PAGE = 50;
 /** Most comment threads one commentThreads.list call returns. */
 const COMMENT_PAGE = 100;
+/** commentThreads.insert takes 1 to 10,000 characters. */
+const MAX_COMMENT_CHARS = 10_000;
 
 const PRIVACY_FOR: Readonly<Record<Visibility, "public" | "unlisted" | "private" | undefined>> = {
   public: "public",
@@ -421,6 +424,40 @@ export function createYouTubeAdapter(config: OAuthAppConfig): PublisherAdapter {
     };
   }
 
+  /**
+   * commentThreads.insert: a new top-level comment on a video, written as the
+   * channel. (Docs read 2026-12-20: text is 1 to 10,000 characters after trimming.)
+   */
+  async function commentOnPost(context: AdapterContext, remotePostId: string, text: string): Promise<PostedComment> {
+    const body = text.trim();
+    if (body.length < 1 || body.length > MAX_COMMENT_CHARS) {
+      throw fail("youtube", "validation_failed", `A YouTube comment must be 1 to ${MAX_COMMENT_CHARS} characters.`);
+    }
+    let response: Response;
+    try {
+      response = await send(http, `${API}/commentThreads?part=snippet`, {
+        method: "POST",
+        headers: { Authorization: bearer(context.tokens), "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ snippet: { videoId: remotePostId, topLevelComment: { snippet: { textOriginal: body } } } }),
+        ...(context.signal ? { signal: context.signal } : {}),
+      });
+    } catch (error) {
+      // The comment may be live even though the answer never arrived.
+      throw uncertainOutcome(error);
+    }
+    if (!response.ok) {
+      const error = await apiError(response, "could not post the comment");
+      throw response.status >= 500 ? uncertainOutcome(error) : error;
+    }
+    const json = await readJson(response);
+    const thread = isRecord(json) ? json : {};
+    const snippet = isRecord(thread.snippet) ? thread.snippet : {};
+    const top = isRecord(snippet.topLevelComment) ? snippet.topLevelComment : {};
+    const id = str(top.id) ?? str(thread.id);
+    if (id === undefined) throw fail("youtube", "outcome_unknown", "YouTube accepted the comment but did not return it. Check the video before trying again.");
+    return { remoteCommentId: id, url: `https://www.youtube.com/watch?v=${encodeURIComponent(remotePostId)}&lc=${encodeURIComponent(id)}` };
+  }
+
   async function listRecentComments(context: AdapterContext, account: ConnectedAccount, limit: number): Promise<RemoteComment[]> {
     const found: RemoteComment[] = [];
     let pageToken: string | undefined;
@@ -625,6 +662,8 @@ export function createYouTubeAdapter(config: OAuthAppConfig): PublisherAdapter {
     listRecentPosts: (context, account, limit) => guard("youtube", () => listRecentPosts(context, account, limit)),
     commentsScope: YOUTUBE_COMMENTS_SCOPE,
     listRecentComments: (context, account, limit) => guard("youtube", () => listRecentComments(context, account, limit)),
+    commentScope: YOUTUBE_COMMENTS_SCOPE,
+    commentOnPost: (context, _account, remotePostId, text) => guard("youtube", () => commentOnPost(context, remotePostId, text)),
     searchPosts: (context, search) => guard("youtube", () => searchPosts(context, search)),
   };
 }

@@ -27,6 +27,27 @@ Each connected account can have weekly posting times, set on `/queue`: a weekday
 - A cancelled or rescheduled post gives its time back. Changing the time zone moves the posting times, not posts already queued.
 - When an edit switches a post to the queue, the edit is saved first and the queue step runs second. If the second step fails the post stays a draft and the message says so.
 
+## Boost: repost what's working
+
+`/boost` holds rules, one account each: when a post reaches a number of likes or comments, either comment under it with the creator's link, or post it again. A rule asks first (the catch waits on the page for "OK, do it") or acts by itself.
+
+- Rules read the saved post numbers (`network_posts`), so they work where Analysis does: TikTok and YouTube. Commenting needs an adapter with `commentOnPost` (YouTube, with the `youtube.force-ssl` permission). Posting again needs a post Amplivid published, because only then do we hold the file; the new post gets its own copy of the files.
+- A rule looks at posts from the last 30 days and catches at most 3 a day. `boost_actions` is unique on (rule, post), so a post is acted on once per rule.
+- An action is claimed (`approved -> working`) before the network is asked, and a failure is final until the creator presses "Try again": a comment whose answer was lost may be live. One left `working` for 15 minutes fails the same way.
+- `/api/cron/boost` reads fresh numbers and runs the rules for every workspace with a rule switched on. Schedule it every 30 minutes (the stats read allows one read per account per 10 minutes):
+
+```sql
+select cron.schedule('boost-rules', '*/30 * * * *', $$
+  select net.http_post(
+    url := 'https://amplivid.com/api/cron/boost',
+    headers := jsonb_build_object(
+      'Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret')
+    ),
+    timeout_milliseconds := 300000
+  );
+$$);
+```
+
 ## Never twice, never lost
 
 - A target moves `scheduled -> publishing -> processing -> published | failed`. Only the service role can move it; creators can only schedule, unschedule or cancel the post, and a trigger mirrors that onto targets that haven't gone out.
