@@ -98,6 +98,10 @@ function cut(text: string, max: number): string {
   return chars.length <= max ? text : chars.slice(0, max).join("").trimEnd();
 }
 
+function withoutLink(caption: string, link: string): string {
+  return caption.split(link).join("").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 /** A title from the creator's own words, for when the AI leaves YouTube's out. */
 function fallbackTitle(shipped: string): string {
   const first = shipped.split(/(?<=[.!?])\s/)[0] ?? shipped;
@@ -118,9 +122,12 @@ export function cleanShipped(request: ShippedRequest, output: z.infer<typeof shi
     const limit = Math.min(2200, CAPABILITIES[network].maxCaptionLength);
     if (request.link) {
       if (LINK_WORKS[network]) {
-        if (!caption.includes(request.link)) caption = `${cut(caption, limit - [...request.link].length - 2)}\n\n${request.link}`;
+        // Missing, or about to be cut off: the text makes room and the whole link goes at the end.
+        if (!caption.includes(request.link) || [...caption].length > limit) {
+          caption = `${cut(withoutLink(caption, request.link), limit - [...request.link].length - 2)}\n\n${request.link}`;
+        }
       } else {
-        caption = caption.split(request.link).join("").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+        caption = withoutLink(caption, request.link);
       }
     }
     caption = cut(caption, limit);

@@ -86,6 +86,14 @@ describe("cleanShipped", () => {
     expect(draft!.caption.endsWith(link)).toBe(true);
   });
 
+  it("keeps the whole link when the AI put it at the end of a caption that is too long", () => {
+    const long = { drafts: [{ network: "linkedin", caption: `${"x".repeat(2190)}\n\n${link}`, title: "" }] };
+    const [draft] = cleanShipped({ ...base, networks: ["linkedin"], link }, long);
+    expect([...draft!.caption].length).toBeLessThanOrEqual(2200);
+    expect(draft!.caption.endsWith(`\n\n${link}`)).toBe(true);
+    expect(draft!.caption.split(link)).toHaveLength(2);
+  });
+
   it("returns nothing when the AI came back empty", () => {
     expect(cleanShipped(base, null)).toEqual([]);
     expect(cleanShipped(base, { drafts: [{ network: "linkedin", caption: "  ", title: "" }] })).toEqual([]);

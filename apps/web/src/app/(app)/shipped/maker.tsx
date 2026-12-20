@@ -52,10 +52,13 @@ export function ShippedMaker({ accounts, campaigns }: { accounts: ShippedAccount
   const linkText = link.trim();
   const linkOk = !linkText || isHttpsLink(linkText);
   const unanswered = cards.some((c) => c.answer.state === "open" || c.answer.state === "saving");
+  // New drafts replace the cards, so a save in flight and a rewrite never overlap: its answer would land on the wrong draft.
+  const saving = cards.some((c) => c.answer.state === "saving");
 
   const accountsFor = (network: SocialNetwork, ids = writtenFor.accountIds) => accounts.filter((a) => a.network === network && ids.includes(a.id));
 
   function write() {
+    if (saving) return;
     setError(null);
     const networks = shippedNetworks(pickedAccounts.map((a) => a.network));
     start(async () => {
@@ -84,6 +87,7 @@ export function ShippedMaker({ accounts, campaigns }: { accounts: ShippedAccount
     setCards((all) => all.map((c) => (c.network === network ? { ...c, ...change } : c)));
 
   async function approve(card: Card) {
+    if (pending) return;
     patch(card.network, { answer: { state: "saving" } });
     try {
       const result = await createPost({
@@ -174,7 +178,7 @@ export function ShippedMaker({ accounts, campaigns }: { accounts: ShippedAccount
           <button
             type="button"
             className={ui.primary}
-            disabled={pending || shipped.trim().length < 3 || !linkOk || pickedAccounts.length === 0}
+            disabled={pending || saving || shipped.trim().length < 3 || !linkOk || pickedAccounts.length === 0}
             onClick={write}
           >
             {pending ? "Writing…" : cards.length ? "Write new drafts" : "Write my drafts"}
@@ -283,7 +287,7 @@ export function ShippedMaker({ accounts, campaigns }: { accounts: ShippedAccount
                     <button
                       type="button"
                       className={ui.primary}
-                      disabled={card.answer.state === "saving" || !card.caption.trim() || over || titleMissing}
+                      disabled={pending || card.answer.state === "saving" || !card.caption.trim() || over || titleMissing}
                       onClick={() => void approve(card)}
                     >
                       {card.answer.state === "saving" ? "Saving…" : WHEN_LABELS[card.when]}
