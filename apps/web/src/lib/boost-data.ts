@@ -51,20 +51,35 @@ const toRule = (r: RuleRow): BoostRule => ({
 /** The workspace's rules and what they caught lately. Read through RLS. */
 export async function loadBoosts(workspaceId: string): Promise<{ rules: BoostRule[]; actions: BoostActionView[] }> {
   const supabase = await createClient();
-  const [rules, actions] = await Promise.all([
+  const ACTION_COLUMNS =
+    "id, rule_id, connection_id, post_title, post_url, metric_value, status, result_url, new_post_id, error, created_at, boost_rules (action, metric)";
+  // Catches waiting for an OK are loaded on their own: however much history piles up, none of them drops off the page.
+  const [rules, waiting, history] = await Promise.all([
     supabase.from("boost_rules").select(RULE_COLUMNS).eq("workspace_id", workspaceId).order("created_at"),
     supabase
       .from("boost_actions")
-      .select("id, rule_id, connection_id, post_title, post_url, metric_value, status, result_url, new_post_id, error, created_at, boost_rules (action, metric)")
+      .select(ACTION_COLUMNS)
       .eq("workspace_id", workspaceId)
+      .eq("status", "waiting")
+      .order("created_at", { ascending: false })
+      .limit(200),
+    supabase
+      .from("boost_actions")
+      .select(ACTION_COLUMNS)
+      .eq("workspace_id", workspaceId)
+      .neq("status", "waiting")
       .order("created_at", { ascending: false })
       .limit(60),
   ]);
   if (rules.error) throw new Error(`Could not load the rules: ${rules.error.message}`);
-  if (actions.error) throw new Error(`Could not load what the rules did: ${actions.error.message}`);
+  const actionsError = waiting.error ?? history.error;
+  if (actionsError) throw new Error(`Could not load what the rules did: ${actionsError.message}`);
+  const actions = [...(waiting.data ?? []), ...(history.data ?? [])].sort((a, b) =>
+    (b.created_at as string).localeCompare(a.created_at as string),
+  );
   return {
     rules: ((rules.data ?? []) as RuleRow[]).map(toRule),
-    actions: (actions.data ?? []).map((a) => {
+    actions: actions.map((a) => {
       const rule = a.boost_rules as unknown as { action: BoostAction; metric: BoostMetric } | null;
       return {
         id: a.id as string,
@@ -313,7 +328,11 @@ async function runApproved(admin: AdminClient, workspaceId: string): Promise<{ d
         patch = { result_url: posted.url?.startsWith("https://") ? posted.url.slice(0, 2000) : null };
       }
       const { error: saveError } = await admin.from("boost_actions").update({ status: "done", error: null, ...patch }).eq("id", action.id);
-      if (saveError) throw new Error(`Saving the result: ${saveError.message}`);
+      if (saveError) {
+        // The comment or the new post exists by now. Calling this an ordinary failure would invite a second one, so it is recorded as "may have gone up".
+        console.error(`Saving the result of boost action ${action.id as string} failed`, saveError.message);
+        throw new BoostFailure("outcome_unknown");
+      }
       result.done += 1;
     } catch (failure) {
       result.failed += 1;
