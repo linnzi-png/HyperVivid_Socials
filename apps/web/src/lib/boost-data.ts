@@ -108,6 +108,9 @@ export function boostSupport(network: SocialNetwork, scopes: readonly string[]):
   return { stats, comment: !adapter.commentScope || scopes.includes(adapter.commentScope) ? "yes" : "reconnect" };
 }
 
+/** How many posts one "already caught?" question covers. */
+const SEEN_CHUNK = 100;
+
 interface ConnectionRow {
   id: string;
   network: SocialNetwork;
@@ -135,9 +138,8 @@ async function catchPosts(admin: AdminClient, workspaceId: string, now: Date): P
 
   const connectionIds = [...new Set(rules.map((r) => r.connectionId))];
   const dayStart = new Date(now.getTime() - 86_400_000).toISOString();
-  const [posts, seen, published] = await Promise.all([
+  const [posts, published] = await Promise.all([
     admin.from("network_posts").select("connection_id, remote_id, title, url, published_at, likes, comments").in("connection_id", connectionIds),
-    admin.from("boost_actions").select("rule_id, post_remote_id, created_at").in("rule_id", rules.map((r) => r.id)),
     admin
       .from("post_targets")
       .select("connection_id, remote_post_id")
@@ -146,12 +148,10 @@ async function catchPosts(admin: AdminClient, workspaceId: string, now: Date): P
       .not("remote_post_id", "is", null),
   ]);
   if (posts.error) throw new Error(`Loading post numbers: ${posts.error.message}`);
-  if (seen.error) throw new Error(`Loading earlier catches: ${seen.error.message}`);
   if (published.error) throw new Error(`Loading published posts: ${published.error.message}`);
 
   let caught = 0;
   for (const rule of rules) {
-    const mine = (seen.data ?? []).filter((a) => a.rule_id === rule.id);
     const candidates = (posts.data ?? [])
       .filter((p) => p.connection_id === rule.connectionId)
       .map((p) => ({
@@ -162,12 +162,31 @@ async function catchPosts(admin: AdminClient, workspaceId: string, now: Date): P
         likes: p.likes === null ? null : Number(p.likes),
         comments: p.comments === null ? null : Number(p.comments),
       }));
+    if (candidates.length === 0) continue;
+    // Asked per rule and only about these posts, so a long history can never
+    // be cut short and leave an already caught post looking new.
+    const already = new Set<string>();
+    for (let i = 0; i < candidates.length; i += SEEN_CHUNK) {
+      const { data: seen, error: seenError } = await admin
+        .from("boost_actions")
+        .select("post_remote_id")
+        .eq("rule_id", rule.id)
+        .in("post_remote_id", candidates.slice(i, i + SEEN_CHUNK).map((p) => p.remoteId));
+      if (seenError) throw new Error(`Loading earlier catches: ${seenError.message}`);
+      for (const row of seen ?? []) already.add(row.post_remote_id as string);
+    }
+    const { count: today, error: todayError } = await admin
+      .from("boost_actions")
+      .select("id", { count: "exact", head: true })
+      .eq("rule_id", rule.id)
+      .gte("created_at", dayStart);
+    if (todayError) throw new Error(`Counting today's catches: ${todayError.message}`);
     const hits = postsToCatch(
       rule,
       candidates,
-      new Set(mine.map((a) => a.post_remote_id as string)),
+      already,
       new Set((published.data ?? []).filter((t) => t.connection_id === rule.connectionId).map((t) => t.remote_post_id as string)),
-      mine.filter((a) => (a.created_at as string) >= dayStart).length,
+      today ?? 0,
       now,
     );
     if (hits.length === 0) continue;
