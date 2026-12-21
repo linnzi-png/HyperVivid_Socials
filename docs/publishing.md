@@ -86,6 +86,15 @@ Dates on the planner are in the creator's own time zone and weeks start on Monda
 
 Each workspace gets 40 requests a day (UTC), counted in `public.ai_usage` by `public.record_ai_request` before the request goes out. Change `AI_DAILY_LIMIT` in `apps/web/src/lib/ai/captions.ts` to move the limit. One request costs well under a cent.
 
+### Feeds to posts
+
+"Post from your blog or changelog" (`/shipped/feeds`) follows up to 5 RSS or Atom feeds per workspace. Entries already in a feed when it is added are remembered and never posted. `/api/cron/feeds` (same `CRON_SECRET` bearer token as the publish worker, meant to run hourly) checks the feeds that are due; "Check now" on the page does the same for one feed.
+
+- Each new entry becomes one post per network for the accounts picked on the feed: a draft, or in queue mode the next open posting time for networks that take text posts. TikTok, YouTube and Instagram need a picture or video, so theirs are always drafts.
+- The words come from the AI writer (one request per entry, counted against the workspace's daily allowance). With AI off or the allowance used, the post is the entry's title and link.
+- At most 3 entries per check and 6 per feed per day turn into posts. An entry is claimed by inserting its `feed_items` row, so two checks at once never post it twice.
+- The feed address is the creator's to choose, so the download only talks to public https websites: no IP addresses, no custom ports, every redirect re-checked, names that resolve to private addresses refused, 10 seconds and 2 MB at most (`apps/web/src/lib/feed-fetch.ts`). The name is resolved once for the check and again by the request itself; a site that changes its answer in between is not defended against.
+
 ### Developer apps
 
 | Network | Env vars | Redirect URI to register |
