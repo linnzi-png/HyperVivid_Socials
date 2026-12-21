@@ -171,6 +171,13 @@ export interface RemoteComment {
   readonly publishedAt?: Date;
 }
 
+/** A comment the account left through us. */
+export interface PostedComment {
+  readonly remoteCommentId: string;
+  /** Where the comment can be seen, when the network has a link for it. */
+  readonly url?: string;
+}
+
 /** A public post by someone else, found by searching the network. */
 export interface FoundPost extends RemotePost {
   /** The network's id for the account that posted it. */
@@ -244,6 +251,16 @@ export interface PublisherAdapter {
   listRecentComments?(context: AdapterContext, account: ConnectedAccount, limit: number): Promise<readonly RemoteComment[]>;
   /** The permission the connection must hold before listRecentComments can work. */
   readonly commentsScope?: string;
+
+  /**
+   * Leaves a public comment from the account under one of its own posts. Only
+   * on networks whose API lets an app like ours comment. The answer to this
+   * request can be lost after the comment is live, so callers never retry it
+   * on their own.
+   */
+  commentOnPost?(context: AdapterContext, account: ConnectedAccount, remotePostId: string, text: string): Promise<PostedComment>;
+  /** The permission the connection must hold before commentOnPost can work. */
+  readonly commentScope?: string;
 
   /**
    * Public posts by other accounts that match the search, most viewed first.

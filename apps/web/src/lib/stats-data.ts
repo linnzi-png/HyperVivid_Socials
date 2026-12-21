@@ -323,7 +323,7 @@ export interface SyncSummary {
  * clients), so the caller must already have checked that the user belongs to
  * this workspace.
  */
-export async function syncStats(workspaceId: string): Promise<SyncSummary> {
+export async function syncStats(workspaceId: string, options: { ai?: boolean } = {}): Promise<SyncSummary> {
   const admin = createAdminClient();
   const [connections, stats] = await Promise.all([
     admin
@@ -339,6 +339,8 @@ export async function syncStats(workspaceId: string): Promise<SyncSummary> {
 
   // Counted with caption drafts, as the signed-in member: one shared daily allowance of AI requests per workspace.
   const allowAi: AiAllowance = async () => {
+    // The scheduled job has no signed-in member to count the request against.
+    if (options.ai === false) return false;
     const supabase = await createClient();
     const { data, error } = await supabase.rpc("record_ai_request", { p_workspace_id: workspaceId, p_kind: "caption", p_daily_limit: AI_DAILY_LIMIT });
     if (error) console.error("Recording AI usage failed", error);
