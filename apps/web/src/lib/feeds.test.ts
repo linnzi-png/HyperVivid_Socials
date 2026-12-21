@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkFeedUrl, describeItem, isPublicAddress, itemLink, newItems, parseFeed, plainPost, type FeedItem } from "./feeds";
+import { checkFeedUrl, describeItem, isPublicAddress, itemLink, newItems, parseFeed, plainPost, splitForQueue, type FeedItem } from "./feeds";
 
 const RSS = `<?xml version="1.0"?>
 <rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
@@ -177,5 +177,41 @@ describe("parseFeed on broken feeds", () => {
   it("reads a field past look-alike and self-closing tags", () => {
     const xml = `<rss><channel><item><titles>no</titles><title/><title type="x">Real &amp; true</title ><guid>1</guid></item></channel></rss>`;
     expect(parseFeed(xml, "https://acme.example/feed.xml")?.items[0]?.title).toBe("Real & true");
+  });
+});
+
+describe("parseFeed, more broken or unusual feeds", () => {
+  it("reads an RSS feed that has a feedburner tag in its head", () => {
+    const xml = `<?xml version="1.0"?><rss version="2.0" xmlns:feedburner="x"><channel><title>Blog</title><feedburner:info uri="blog"/><item><title>One</title><link>https://acme.example/1</link></item></channel></rss>`;
+    const feed = parseFeed(xml, "https://acme.example/feed.xml");
+    expect(feed?.items.map((i) => i.title)).toEqual(["One"]);
+  });
+
+  it("stays fast on a summary full of script tags that never close, and still removes closed ones", () => {
+    const junk = "&lt;script&gt;".repeat(12_000);
+    const xml = `<rss><channel>${Array.from({ length: 10 }, (_, i) => `<item><title>T</title><link>https://acme.example/a${i}</link><description>${junk}</description></item>`).join("")}<item><title>U</title><link>https://acme.example/2</link><description>Hi &lt;script&gt;alert(1)&lt;/script&gt;there &lt;scripts&gt;kept&lt;/scripts&gt;</description></item></channel></rss>`;
+    const started = performance.now();
+    const feed = parseFeed(xml, "https://acme.example/feed.xml");
+    expect(performance.now() - started).toBeLessThan(1500);
+    expect(feed?.items.at(-1)?.summary).toBe("Hi there kept");
+  });
+});
+
+describe("splitForQueue", () => {
+  const a = { id: "a" };
+  const b = { id: "b" };
+  it("keeps one draft post when the feed only drafts", () => {
+    expect(splitForQueue([a, b], false, new Set(["a"]))).toEqual([{ targets: [a, b], queue: false }]);
+  });
+  it("queues accounts with posting times and leaves the others in their own draft", () => {
+    expect(splitForQueue([a, b], true, new Set(["a"]))).toEqual([
+      { targets: [a], queue: true },
+      { targets: [b], queue: false },
+    ]);
+  });
+  it("makes no empty post", () => {
+    expect(splitForQueue([a, b], true, new Set(["a", "b"]))).toEqual([{ targets: [a, b], queue: true }]);
+    expect(splitForQueue([a], true, new Set())).toEqual([{ targets: [a], queue: false }]);
+    expect(splitForQueue([], true, new Set())).toEqual([]);
   });
 });

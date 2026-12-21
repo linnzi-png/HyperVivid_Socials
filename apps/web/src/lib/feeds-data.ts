@@ -5,7 +5,7 @@ import { AI_DAILY_LIMIT, TONES, type Tone } from "./ai/captions";
 import { aiWritingEnabled, writeShipped } from "./ai/claude";
 import { fetchFeed } from "./feed-fetch";
 import {
-  describeItem, FEED_CHECK_MINUTES, itemLink, MAX_ITEMS_PER_CHECK, MAX_ITEMS_PER_DAY, newItems, plainPost,
+  describeItem, FEED_CHECK_MINUTES, itemLink, MAX_ITEMS_PER_CHECK, MAX_ITEMS_PER_DAY, newItems, plainPost, splitForQueue,
   type FeedItem, type FeedMode,
 } from "./feeds";
 import { createAdminClient, type AdminClient } from "./supabase/admin";
@@ -149,7 +149,7 @@ async function writePosts(admin: AdminClient, feed: FeedRow, item: FeedItem, net
   return written;
 }
 
-/** Saves one post per network for an entry and, in queue mode, gives text posts the next open posting time. Returns the posts' ids. */
+/** Saves an entry's posts, one per network (two when only some of its accounts can be queued). Returns the posts' ids. */
 async function savePosts(
   admin: AdminClient,
   feed: FeedRow,
@@ -160,35 +160,37 @@ async function savePosts(
   const ids: string[] = [];
   for (const network of SOCIAL_NETWORKS) {
     const post = written.get(network);
-    const targets = accounts.filter((a) => a.network === network);
-    if (!post?.caption || targets.length === 0) continue;
-    const { data, error } = await admin
-      .from("posts")
-      .insert({
-        workspace_id: feed.workspace_id,
-        caption: post.caption,
-        title: post.title || null,
-        format: "text",
-        visibility: "public",
-        campaign_id: feed.campaign_id,
-        created_by: feed.created_by,
-      })
-      .select("id")
-      .single();
-    if (error || !data) throw new Error(`Could not save a post: ${error?.message ?? "no row"}`);
-    const postId = data.id as string;
-    const { error: targetError } = await admin
-      .from("post_targets")
-      .insert(targets.map((t) => ({ post_id: postId, connection_id: t.id })));
-    if (targetError) {
-      await admin.from("posts").delete().eq("id", postId);
-      throw new Error(`Could not add accounts to a post: ${targetError.message}`);
-    }
-    ids.push(postId);
-    // A network that needs a picture or video can't go out as text, so its post always waits as a draft.
-    if (feed.mode === "queue" && !CAPABILITIES[network].requiresMedia && targets.some((t) => queueable.has(t.id))) {
-      const { error: queueError } = await admin.rpc("queue_post", { p_post_id: postId });
-      if (queueError) console.error("Queueing a feed post failed; it stays a draft", queueError.message);
+    const onNetwork = accounts.filter((a) => a.network === network);
+    if (!post?.caption || onNetwork.length === 0) continue;
+    const queueing = feed.mode === "queue" && !CAPABILITIES[network].requiresMedia;
+    for (const group of splitForQueue(onNetwork, queueing, queueable)) {
+      const { data, error } = await admin
+        .from("posts")
+        .insert({
+          workspace_id: feed.workspace_id,
+          caption: post.caption,
+          title: post.title || null,
+          format: "text",
+          visibility: "public",
+          campaign_id: feed.campaign_id,
+          created_by: feed.created_by,
+        })
+        .select("id")
+        .single();
+      if (error || !data) throw new Error(`Could not save a post: ${error?.message ?? "no row"}`);
+      const postId = data.id as string;
+      const { error: targetError } = await admin
+        .from("post_targets")
+        .insert(group.targets.map((t) => ({ post_id: postId, connection_id: t.id })));
+      if (targetError) {
+        await admin.from("posts").delete().eq("id", postId);
+        throw new Error(`Could not add accounts to a post: ${targetError.message}`);
+      }
+      ids.push(postId);
+      if (group.queue) {
+        const { error: queueError } = await admin.rpc("queue_post", { p_post_id: postId });
+        if (queueError) console.error("Queueing a feed post failed; it stays a draft", queueError.message);
+      }
     }
   }
   return ids;

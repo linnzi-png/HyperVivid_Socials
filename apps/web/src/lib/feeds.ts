@@ -51,12 +51,43 @@ function cut(text: string, max: number): string {
   return chars.length <= max ? text : chars.slice(0, max).join("").trimEnd();
 }
 
+/**
+ * `text` without its `<name>...</name>` elements, contents included. Found by
+ * position, so thousands of opening tags with no closing one cost one pass.
+ * An opening tag that is never closed is left for the tag stripper.
+ */
+function dropElements(text: string, name: string): string {
+  const lower = text.toLowerCase();
+  const open = `<${name}`;
+  const close = `</${name}`;
+  let out = "";
+  let at = 0;
+  for (;;) {
+    const start = lower.indexOf(open, at);
+    if (start === -1) break;
+    const after = lower[start + open.length];
+    if (after !== ">" && after !== "/" && !/\s/.test(after ?? "")) {
+      out += text.slice(at, start + open.length);
+      at = start + open.length;
+      continue;
+    }
+    const end = lower.indexOf(close, start + open.length);
+    // Nothing closes from here on, so nothing further can be removed.
+    if (end === -1) break;
+    const closed = lower.indexOf(">", end);
+    if (closed === -1) break;
+    out += `${text.slice(at, start)} `;
+    at = closed + 1;
+  }
+  return out + text.slice(at);
+}
+
 /** Plain text from a feed field: CDATA unwrapped, markup removed, entities decoded, white space collapsed. */
 function plain(raw: string, max: number): string {
   const unwrapped = raw.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1");
   const decoded = decode(unwrapped);
   // Feed bodies are often HTML, escaped or in CDATA, so tags are removed after decoding. What is left is decoded once more for entities inside that HTML.
-  const text = decode(decoded.replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, " ").replace(/<[^>]{0,2000}>/g, " "));
+  const text = decode(dropElements(dropElements(decoded, "script"), "style").replace(/<[^>]{0,2000}>/g, " "));
   return cut(text.replace(/\s+/g, " ").trim(), max);
 }
 
@@ -174,8 +205,10 @@ function isoDate(value: string): string | null {
 export function parseFeed(xml: string, feedUrl: string): ParsedFeed | null {
   const text = xml.length > MAX_FEED_BYTES ? xml.slice(0, MAX_FEED_BYTES) : xml;
   const head = text.slice(0, 4000).toLowerCase();
-  const atom = head.includes("<feed");
-  if (!atom && !head.includes("<rss") && !head.includes("<rdf:rdf")) return null;
+  // `<feed` as a whole tag name: an RSS feed may carry `<feedburner:info>` in its head.
+  const rss = /<(rss|rdf:rdf)[\s>]/.test(head);
+  const atom = !rss && /<feed[\s>]/.test(head);
+  if (!atom && !rss) return null;
 
   const entries = blocks(text, atom ? "entry" : "item");
   const firstEntry = text.toLowerCase().indexOf(atom ? "<entry" : "<item");
@@ -290,4 +323,25 @@ export function checkFeedUrl(value: string): { ok: true; url: string } | { ok: f
   const tidy = url.toString();
   if (tidy.length < 12 || tidy.length > 500) return { ok: false, error: "That feed address isn't valid." };
   return { ok: true, url: tidy };
+}
+
+/**
+ * How an entry's accounts on one network share posts. In queue mode, accounts
+ * with posting times get one post that is queued and accounts without get
+ * another that waits as a draft, because queueing a post schedules every
+ * account on it. A network that needs a picture or video can't go out as text,
+ * so its post always waits as a draft.
+ */
+export function splitForQueue<T extends { id: string }>(
+  targets: readonly T[],
+  queueing: boolean,
+  queueable: ReadonlySet<string>,
+): { targets: T[]; queue: boolean }[] {
+  if (!queueing) return targets.length ? [{ targets: [...targets], queue: false }] : [];
+  const timed = targets.filter((t) => queueable.has(t.id));
+  const untimed = targets.filter((t) => !queueable.has(t.id));
+  return [
+    { targets: timed, queue: true },
+    { targets: untimed, queue: false },
+  ].filter((g) => g.targets.length > 0);
 }
