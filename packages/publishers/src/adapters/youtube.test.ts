@@ -316,6 +316,47 @@ describe("YouTube status and errors", () => {
       snippet: { ...(videoId ? { videoId } : {}), topLevelComment: { id, snippet: { textDisplay: text, ...extra } } },
     });
 
+    describe("leaving a comment", () => {
+      const comment = (f: FakeFetch, text: string) => {
+        const post = adapter(f).commentOnPost;
+        if (!post) throw new Error("this adapter cannot comment");
+        return post(context, request().account, "vid1", text);
+      };
+
+      it("posts a top-level comment on the video and returns its link", async () => {
+        const f = fakeFetch().on("POST", THREADS, () => json({ id: "t-1", snippet: { topLevelComment: { id: "c-new" } } }));
+        expect(adapter(f).commentScope).toBe("https://www.googleapis.com/auth/youtube.force-ssl");
+        await expect(comment(f, "  More here: https://example.com  ")).resolves.toEqual({
+          remoteCommentId: "c-new",
+          url: "https://www.youtube.com/watch?v=vid1&lc=c-new",
+        });
+        const [call] = f.callsTo("POST", THREADS);
+        expect(call?.url.searchParams.get("part")).toBe("snippet");
+        expect(call?.headers.get("authorization")).toBe("Bearer ya29.a");
+        expect(call?.json()).toEqual({
+          snippet: { videoId: "vid1", topLevelComment: { snippet: { textOriginal: "More here: https://example.com" } } },
+        });
+      });
+
+      it("refuses an empty or oversized comment without asking YouTube", async () => {
+        const f = fakeFetch();
+        expect((await rejection(comment(f, "   "))).code).toBe("validation_failed");
+        expect((await rejection(comment(f, "x".repeat(10_001)))).code).toBe("validation_failed");
+        expect(f.calls).toHaveLength(0);
+      });
+
+      it("says the permission is missing when YouTube forbids it", async () => {
+        const f = fakeFetch().on("POST", THREADS, () => googleError(403, "forbidden"));
+        expect((await rejection(comment(f, "hi"))).code).toBe("permission_missing");
+      });
+
+      it("never calls a server error safe to retry: the comment may be live", async () => {
+        const f = fakeFetch().on("POST", THREADS, () => googleError(503, "backendError"));
+        expect((await rejection(comment(f, "hi"))).code).toBe("outcome_unknown");
+        expect(f.callsTo("POST", THREADS)).toHaveLength(1);
+      });
+    });
+
     it("names the permission comments need", () => {
       expect(adapter(fakeFetch()).commentsScope).toBe("https://www.googleapis.com/auth/youtube.force-ssl");
     });
