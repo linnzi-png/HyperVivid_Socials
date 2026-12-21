@@ -8,7 +8,7 @@ import { ui } from "@/components/app/ui";
 import { aiWritingEnabled } from "@/lib/ai/claude";
 import { requireWorkspace } from "@/lib/auth";
 import { availability } from "@/lib/networks";
-import { getIdea, listCampaigns } from "@/lib/planner-data";
+import { getCampaign, getIdea, listCampaigns } from "@/lib/planner-data";
 import { listConnections } from "@/lib/posts";
 import { formatFor } from "@/lib/video";
 import { IdeaPostMaker } from "./maker";
@@ -29,6 +29,8 @@ async function Loaded({ params }: PageProps<"/ideas/[id]/post">) {
       </div>
     );
   }
+  // Read on its own: an archived campaign is not in the list above, and its ideas still carry its link.
+  const campaign = idea.campaignId ? (campaigns.find((c) => c.id === idea.campaignId) ?? (await getCampaign(workspace.id, idea.campaignId))) : null;
   const usable = connections.filter((c) => c.status === "active" && availability(c.network) === "ready");
   return (
     <IdeaPostMaker
@@ -39,7 +41,7 @@ async function Loaded({ params }: PageProps<"/ideas/[id]/post">) {
         title: idea.title,
         notes: idea.notes,
         campaignId: idea.campaignId ?? undefined,
-        campaignLink: campaigns.find((c) => c.id === idea.campaignId)?.link ?? undefined,
+        campaignLink: campaign?.link ?? undefined,
       }}
       accounts={usable.map((c) => ({ id: c.id, name: c.displayName, networkLabel: NETWORK_LABELS[c.network], format: formatFor(c.network) }))}
       accountIds={connections.map((c) => c.id)}

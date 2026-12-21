@@ -35,13 +35,31 @@ export function linkLabel(link: string): string {
 }
 
 /**
+ * True when the text already gives this address, as its own address: not as
+ * part of a longer one ("notexample.com", "example.com/other"). The site's
+ * name can be in any case, the page after it has to match exactly.
+ */
+function mentions(text: string, label: string): boolean {
+  const slash = label.indexOf("/");
+  const host = slash === -1 ? label : label.slice(0, slash);
+  const rest = slash === -1 ? "" : label.slice(slash);
+  const escaped = host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const found = new RegExp(`(?<![\\w.@-])${escaped}`, "gi");
+  for (let match = found.exec(text); match; match = found.exec(text)) {
+    const after = text.slice(match.index + match[0].length);
+    if (after.startsWith(rest) && !/^(\/?[\w-]|\.\w)/.test(after.slice(rest.length))) return true;
+  }
+  return false;
+}
+
+/**
  * Adds a campaign's link to a post: on its last slide or scene, where the
  * call to action is, and at the end of its caption. Left alone wherever the
  * address is already there.
  */
 export function withLink<P extends { slides: Slide[]; caption: string }>(format: PostFormat, post: P, link: string): P {
   const label = linkLabel(link);
-  const has = (text: string) => text.toLowerCase().includes(label.toLowerCase());
+  const has = (text: string) => mentions(text, label);
   const slides = post.slides.map((slide, index) => {
     const max = format === "video" ? SCENE_BODY_MAX : BODY_MAX;
     // An address too long for the slide stays in the caption only.

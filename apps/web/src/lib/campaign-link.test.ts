@@ -84,4 +84,17 @@ describe("withLink", () => {
     expect(made.slides).toEqual(post.slides);
     expect(made.caption.endsWith(long)).toBe(true);
   });
+
+  it("is not fooled by a different address that contains this one", () => {
+    for (const other of ["https://notresumereadyhq.com", "resumereadyhq.com/pricing", "resumereadyhq.com.au", "me@resumereadyhq.com"]) {
+      const made = withLink("carousel", { slides: [{ heading: "Go", body: "Now." }], caption: `See ${other}` }, link);
+      expect(made.caption.endsWith(link)).toBe(true);
+    }
+  });
+
+  it("matches the page after the site's name exactly", () => {
+    const offer = "https://example.com/Offer";
+    expect(withLink("video", { ...post, caption: "At Example.com/Offer." }, offer).caption).toBe("At Example.com/Offer.");
+    expect(withLink("video", { ...post, caption: "At example.com/offer" }, offer).caption.endsWith(offer)).toBe(true);
+  });
 });
