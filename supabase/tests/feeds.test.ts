@@ -108,6 +108,10 @@ describe("feeds", () => {
       const id = await follow(q, wsA, "https://acme.example/b.xml", [linkedin]);
       await q.query("update public.content_feeds set enabled = false, mode = 'queue' where id = $1", [id]);
       await rejects(q, "update public.content_feeds set last_error = 'x' where id = $1", [id], /permission denied/);
+      await rejects(q, "update public.content_feeds set primed = true where id = $1", [id], /permission denied/);
+      await rejects(q, "insert into public.content_feeds (workspace_id, url, connection_ids, primed) values ($1, 'https://acme.example/p.xml', $2, true)", [wsA, [linkedin]], /permission denied/);
+      const { rows } = await q.query("select primed from public.content_feeds where id = $1", [id]);
+      expect(rows[0].primed).toBe(false);
       await rejects(q, "update public.content_feeds set url = 'https://evil.example/x' where id = $1", [id], /permission denied/);
       await rejects(q, "update public.content_feeds set workspace_id = $2 where id = $1", [id, wsB], /permission denied/);
     });

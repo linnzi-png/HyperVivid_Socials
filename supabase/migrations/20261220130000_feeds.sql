@@ -17,6 +17,9 @@ create table public.content_feeds (
   connection_ids uuid[] not null check (cardinality(connection_ids) between 1 and 20),
   campaign_id uuid,
   enabled boolean not null default true,
+  -- False until the entries already in the feed are remembered. Only the
+  -- server sets it, so a feed can never post its backlog.
+  primed boolean not null default false,
   last_checked_at timestamptz,
   last_error text check (char_length(last_error) <= 300),
   created_by uuid references auth.users (id) on delete set null,

@@ -163,3 +163,19 @@ describe("checkFeedUrl", () => {
     expect(checkFeedUrl(value).ok).toBe(false);
   });
 });
+
+describe("parseFeed on broken feeds", () => {
+  it("stays fast when entries are full of opening tags that never close", () => {
+    const entry = `<item><guid>g</guid><link>https://acme.example/post</link>${"<title>".repeat(28_000)}</item>`;
+    const xml = `<rss><channel>${Array.from({ length: 10 }, (_, i) => entry.replace("<guid>g", `<guid>g${i}`)).join("")}</channel></rss>`;
+    const started = performance.now();
+    const feed = parseFeed(xml, "https://acme.example/feed.xml");
+    expect(performance.now() - started).toBeLessThan(1500);
+    expect(feed?.items).toHaveLength(10);
+  });
+
+  it("reads a field past look-alike and self-closing tags", () => {
+    const xml = `<rss><channel><item><titles>no</titles><title/><title type="x">Real &amp; true</title ><guid>1</guid></item></channel></rss>`;
+    expect(parseFeed(xml, "https://acme.example/feed.xml")?.items[0]?.title).toBe("Real & true");
+  });
+});

@@ -85,11 +85,42 @@ function blocks(xml: string, name: string): string[] {
   return found;
 }
 
-/** The inside of the first `<name>` in `block`, or "" when there is none. */
+/**
+ * The inside of the first `<name>...</name>` in `block`, or "" when there is
+ * none. Found by position, never by a backtracking pattern, so a feed full of
+ * unclosed tags costs one pass and not one pass per tag.
+ */
 function field(block: string, name: string): string {
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = new RegExp(`<${escaped}(?:\\s[^>]*)?>([\\s\\S]*?)</${escaped}\\s*>`, "i").exec(block);
-  return match?.[1] ?? "";
+  const lower = block.toLowerCase();
+  const open = `<${name.toLowerCase()}`;
+  const close = `</${name.toLowerCase()}`;
+  let at = 0;
+  for (;;) {
+    const start = lower.indexOf(open, at);
+    if (start === -1) return "";
+    const after = lower[start + open.length];
+    if (after !== ">" && !/\s/.test(after ?? "")) {
+      at = start + open.length;
+      continue;
+    }
+    const bodyStart = lower.indexOf(">", start);
+    if (bodyStart === -1) return "";
+    // `<name ... />` has nothing inside.
+    if (lower[bodyStart - 1] === "/") {
+      at = bodyStart + 1;
+      continue;
+    }
+    let from = bodyStart + 1;
+    for (;;) {
+      const end = lower.indexOf(close, from);
+      // No closing tag anywhere after this point: no later opening tag can have one either.
+      if (end === -1) return "";
+      let next = end + close.length;
+      while (/\s/.test(lower[next] ?? "")) next++;
+      if (lower[next] === ">") return block.slice(bodyStart + 1, end);
+      from = end + close.length;
+    }
+  }
 }
 
 function firstField(block: string, names: readonly string[]): string {

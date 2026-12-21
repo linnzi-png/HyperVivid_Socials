@@ -83,14 +83,18 @@ function itemRow(feed: { id: string; workspace_id: string }, item: FeedItem, sta
   };
 }
 
-/** Remembers everything already in a feed, so only entries published from now on become posts. */
+/** Remembers everything already in a feed, so only entries published from now on become posts, then marks the feed ready. */
 export async function rememberItems(feed: { id: string; workspace_id: string }, items: readonly FeedItem[]): Promise<void> {
-  if (items.length === 0) return;
   const admin = createAdminClient();
-  const { error } = await admin
-    .from("feed_items")
-    .upsert(items.map((item) => itemRow(feed, item, "seen")), { onConflict: "feed_id,guid", ignoreDuplicates: true });
-  if (error) throw new Error(`Could not remember the feed's entries: ${error.message}`);
+  if (items.length > 0) {
+    const { error } = await admin
+      .from("feed_items")
+      .upsert(items.map((item) => itemRow(feed, item, "seen")), { onConflict: "feed_id,guid", ignoreDuplicates: true });
+    if (error) throw new Error(`Could not remember the feed's entries: ${error.message}`);
+  }
+  // Only now may a check turn this feed's entries into posts.
+  const { error: primeError } = await admin.from("content_feeds").update({ primed: true }).eq("id", feed.id);
+  if (primeError) throw new Error(`Could not mark the feed as ready: ${primeError.message}`);
 }
 
 interface FeedRow {
@@ -102,6 +106,7 @@ interface FeedRow {
   connection_ids: string[];
   campaign_id: string | null;
   created_by: string | null;
+  primed: boolean;
 }
 
 export interface FeedCheck {
@@ -113,6 +118,14 @@ export interface FeedCheck {
   waiting: number;
   error: string | null;
 }
+
+/**
+ * No entry is started after this long. One entry can take up to three AI tries
+ * of a minute each, and the scheduled route stops at 300 seconds.
+ */
+const CHECK_BUDGET_MS = 100_000;
+/** A claim older than this was left by a check that never finished. */
+const STALE_CLAIM_MS = 15 * 60 * 1000;
 
 type Written = Map<SocialNetwork, { caption: string; title: string }>;
 
@@ -186,7 +199,7 @@ async function savePosts(
  * once: an entry is claimed by inserting its row, and the row's unique key
  * lets only one caller through.
  */
-export async function checkFeed(admin: AdminClient, feed: FeedRow): Promise<FeedCheck> {
+export async function checkFeed(admin: AdminClient, feed: FeedRow, deadline = Date.now() + CHECK_BUDGET_MS): Promise<FeedCheck> {
   const done = async (result: Omit<FeedCheck, "feedId">): Promise<FeedCheck> => {
     await admin.from("content_feeds").update({ last_error: result.error?.slice(0, 300) ?? null }).eq("id", feed.id);
     return { feedId: feed.id, ...result };
@@ -194,6 +207,25 @@ export async function checkFeed(admin: AdminClient, feed: FeedRow): Promise<Feed
 
   const fetched = await fetchFeed(feed.url);
   if (!fetched.ok) return done({ drafted: 0, failed: 0, waiting: 0, error: fetched.error });
+
+  // A feed whose starting point was never saved (adding it was cut short, or
+  // this check got in first) saves it now and posts nothing this time.
+  if (!feed.primed) {
+    await rememberItems(feed, fetched.feed.items);
+    return done({ drafted: 0, failed: 0, waiting: 0, error: null });
+  }
+
+  // An entry left half done by a check that was cut off is closed, so it shows
+  // as failed instead of working forever. It is not redone: some of its posts
+  // may already be saved.
+  const stale = new Date(Date.now() - STALE_CLAIM_MS).toISOString();
+  const { error: staleError } = await admin
+    .from("feed_items")
+    .update({ status: "failed", error: "Making posts from this entry was interrupted. Check your drafts for it." })
+    .eq("feed_id", feed.id)
+    .eq("status", "working")
+    .lt("created_at", stale);
+  if (staleError) console.error("Closing interrupted feed entries failed", staleError.message);
 
   const guids = fetched.feed.items.map((i) => i.guid);
   const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
@@ -222,7 +254,11 @@ export async function checkFeed(admin: AdminClient, feed: FeedRow): Promise<Feed
   const room = Math.max(0, Math.min(MAX_ITEMS_PER_CHECK, MAX_ITEMS_PER_DAY - (recent.count ?? 0)));
   let drafted = 0;
   let failed = 0;
+  let reached = 0;
   for (const item of fresh.slice(0, room)) {
+    // Writing one entry can take minutes when the AI is slow, so none is started late.
+    if (Date.now() > deadline) break;
+    reached++;
     // The claim: only the caller whose insert lands goes on to write posts for this entry.
     const { data: claimed, error: claimError } = await admin
       .from("feed_items")
@@ -242,10 +278,10 @@ export async function checkFeed(admin: AdminClient, feed: FeedRow): Promise<Feed
       failed++;
     }
   }
-  return done({ drafted, failed, waiting: Math.max(0, fresh.length - room), error: null });
+  return done({ drafted, failed, waiting: Math.max(0, fresh.length - reached), error: null });
 }
 
-const FEED_COLUMNS = "id, workspace_id, url, mode, tone, connection_ids, campaign_id, created_by";
+const FEED_COLUMNS = "id, workspace_id, url, mode, tone, connection_ids, campaign_id, created_by, primed";
 
 /**
  * Takes a feed for checking if nobody checked it within `minSeconds`, by
@@ -266,7 +302,7 @@ export async function claimFeed(admin: AdminClient, feedId: string, minSeconds: 
 }
 
 /** One pass of the scheduled check: every feed that is on and due, a few at a time, within a time budget. */
-export async function checkDueFeeds({ limit = 20, budgetMs = 240_000 } = {}): Promise<{ checked: number; drafted: number; failed: number; errors: number }> {
+export async function checkDueFeeds({ limit = 20, budgetMs = CHECK_BUDGET_MS } = {}): Promise<{ checked: number; drafted: number; failed: number; errors: number }> {
   const admin = createAdminClient();
   const started = Date.now();
   const cutoff = new Date(started - (FEED_CHECK_MINUTES - 5) * 60 * 1000).toISOString();
@@ -284,7 +320,7 @@ export async function checkDueFeeds({ limit = 20, budgetMs = 240_000 } = {}): Pr
     try {
       const feed = await claimFeed(admin, row.id as string, (FEED_CHECK_MINUTES - 5) * 60);
       if (!feed) continue;
-      const result = await checkFeed(admin, feed);
+      const result = await checkFeed(admin, feed, started + budgetMs);
       summary.checked++;
       summary.drafted += result.drafted;
       summary.failed += result.failed;

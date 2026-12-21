@@ -115,7 +115,7 @@ export async function checkFeedNow(feedId: string): Promise<FeedResult> {
     refresh();
     if (result.error) return { ok: false, error: result.error };
     if (result.drafted === 0 && result.failed === 0) {
-      return { ok: true, message: result.waiting ? "New entries are waiting: today's limit for this feed is used." : "Nothing new in the feed." };
+      return { ok: true, message: result.waiting ? "More new entries are waiting for a later check." : "Nothing new in the feed." };
     }
     const made = `${result.drafted} new ${result.drafted === 1 ? "entry" : "entries"} turned into posts.`;
     return { ok: true, message: result.failed ? `${made} ${result.failed} couldn't be turned into posts.` : made };
