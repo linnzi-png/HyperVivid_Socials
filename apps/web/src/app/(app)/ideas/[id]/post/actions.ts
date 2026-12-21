@@ -1,6 +1,7 @@
 "use server";
 
 import { requireWorkspace } from "@/lib/auth";
+import { withLink } from "@/lib/campaign-link";
 import { AI_DAILY_LIMIT } from "@/lib/ai/captions";
 import { aiWritingEnabled, writeIdeaPost } from "@/lib/ai/claude";
 import { ideaPostRequest, type IdeaPost, type IdeaPostRequest } from "@/lib/ai/idea-post";
@@ -44,9 +45,10 @@ export async function ideaToPost(raw: IdeaPostRequest): Promise<IdeaPostResult> 
       tone: parsed.data.tone,
       title: idea.title,
       notes: idea.notes,
-      campaign: campaign ? { name: campaign.name, goal: campaign.goal } : undefined,
+      campaign: campaign ? { name: campaign.name, goal: campaign.goal, hasLink: Boolean(campaign.link) } : undefined,
     });
-    if (result.ok) return result;
+    // The campaign's link goes on by rule, not by asking the AI, so it is always there and always right.
+    if (result.ok) return campaign?.link ? withLink(parsed.data.format, result, campaign.link) : result;
     return {
       ok: false,
       error:

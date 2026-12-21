@@ -4,6 +4,7 @@ import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { requireWorkspace } from "@/lib/auth";
+import { campaignLink } from "@/lib/campaign-link";
 import { createClient } from "@/lib/supabase/server";
 
 export interface CampaignState {
@@ -20,6 +21,16 @@ const campaignInput = z
     startsOn: day,
     endsOn: day,
     color: z.string().regex(/^#[0-9A-Fa-f]{6}$/).nullable(),
+    // Empty means no link. Anything else has to tidy up into a full https address.
+    link: z
+      .string()
+      .trim()
+      .transform((typed, ctx) => {
+        if (!typed) return null;
+        const link = campaignLink(typed);
+        if (!link) ctx.addIssue({ code: "custom", message: "That link isn't a web address. Use one like resumereadyhq.com." });
+        return link;
+      }),
   })
   .refine((c) => c.endsOn >= c.startsOn, { message: "The end date can't be before the start date." });
 
@@ -31,6 +42,7 @@ function read(form: FormData) {
     startsOn: form.get("startsOn") ?? "",
     endsOn: form.get("endsOn") ?? "",
     color: color || null,
+    link: form.get("link") ?? "",
   });
 }
 
@@ -48,6 +60,7 @@ export async function createCampaign(_prev: CampaignState, form: FormData): Prom
       starts_on: parsed.data.startsOn,
       ends_on: parsed.data.endsOn,
       color: parsed.data.color,
+      link: parsed.data.link,
     })
     .select("id")
     .single();
@@ -69,6 +82,7 @@ export async function updateCampaign(campaignId: string, _prev: CampaignState, f
       starts_on: parsed.data.startsOn,
       ends_on: parsed.data.endsOn,
       color: parsed.data.color,
+      link: parsed.data.link,
     })
     .eq("workspace_id", workspace.id)
     .eq("id", campaignId)

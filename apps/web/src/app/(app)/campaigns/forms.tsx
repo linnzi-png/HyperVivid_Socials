@@ -38,6 +38,23 @@ export function CampaignForm({ campaign }: { campaign?: CampaignView }) {
           placeholder="For example: 200 sign-ups for the workshop"
         />
       </div>
+      <div>
+        <label htmlFor="campaign-link" className={ui.label}>Link <span className="font-normal text-muted">(optional)</span></label>
+        <input
+          id="campaign-link"
+          name="link"
+          inputMode="url"
+          autoCapitalize="none"
+          spellCheck={false}
+          maxLength={300}
+          defaultValue={campaign?.link ?? ""}
+          className={ui.input}
+          placeholder="For example: yoursite.com"
+        />
+        <p className="mt-1 text-xs text-muted">
+          Where this campaign sends people. Posts made from its ideas show it on the closing slide or scene and end their caption with it.
+        </p>
+      </div>
       <div className="flex flex-wrap gap-4">
         <div>
           <label htmlFor="campaign-start" className={ui.label}>Starts</label>

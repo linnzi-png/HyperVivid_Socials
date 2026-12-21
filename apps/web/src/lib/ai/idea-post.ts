@@ -17,7 +17,7 @@ export interface IdeaPostBrief {
   title: string;
   notes: string;
   /** The campaign the idea belongs to, when it has one. */
-  campaign?: { name: string; goal: string };
+  campaign?: { name: string; goal: string; /** True when the campaign has a link, which is added to the post afterwards. */ hasLink?: boolean };
 }
 
 /** The shape Claude is asked to answer in. */
@@ -60,6 +60,9 @@ export function buildIdeaPostPrompt(brief: IdeaPostBrief): { system: string; use
     ...shape,
     "The idea is often only a title and a few directions. Write the actual content: the specific, practical points a knowledgeable creator would make on this subject. Directions in the idea about how to film or present it are guidance for you, not words for the audience.",
     "When the idea belongs to a campaign, the content serves that campaign's goal, and the call to action points to what the campaign promotes. Without a campaign, ask the audience to follow for more.",
+    ...(brief.campaign?.hasLink
+      ? ["The campaign's web address is added to the last " + (brief.format === "video" ? "scene" : "slide") + " and to the end of the caption for you. Write no web address anywhere, and keep the last " + (brief.format === "video" ? "scene" : "slide") + "'s body to one short line so the address fits under it."]
+      : []),
     "Also write one caption for the post: 2 to 4 short sentences and 3 to 5 relevant hashtags, at most 600 characters.",
     `Also write one title of at most ${POST_TITLE_MAX} characters, with no hashtags.`,
     `Tone: ${brief.tone}.`,

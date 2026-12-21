@@ -34,7 +34,13 @@ async function Loaded({ params }: PageProps<"/ideas/[id]/post">) {
     <IdeaPostMaker
       workspaceId={workspace.id}
       aiEnabled={aiWritingEnabled()}
-      idea={{ id: idea.id, title: idea.title, notes: idea.notes, campaignId: idea.campaignId ?? undefined }}
+      idea={{
+        id: idea.id,
+        title: idea.title,
+        notes: idea.notes,
+        campaignId: idea.campaignId ?? undefined,
+        campaignLink: campaigns.find((c) => c.id === idea.campaignId)?.link ?? undefined,
+      }}
       accounts={usable.map((c) => ({ id: c.id, name: c.displayName, networkLabel: NETWORK_LABELS[c.network], format: formatFor(c.network) }))}
       accountIds={connections.map((c) => c.id)}
       campaignIds={campaigns.map((c) => c.id)}

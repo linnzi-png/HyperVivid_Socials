@@ -101,6 +101,28 @@ describe("campaigns", () => {
   });
 });
 
+describe("campaign links", () => {
+  it("a member can give a campaign an https link, and change it", async () => {
+    await as(db, user(alice), async (q) => {
+      const { rows } = await q.query(
+        "insert into public.campaigns (workspace_id, name, starts_on, ends_on, link) values ($1, 'Linked', '2027-02-01', '2027-02-28', 'https://example.com') returning id, link",
+        [wsA],
+      );
+      expect(rows[0]!.link).toBe("https://example.com");
+      const changed = await q.query("update public.campaigns set link = 'https://example.com/start' where id = $1 returning link", [rows[0]!.id]);
+      expect(changed.rows[0]!.link).toBe("https://example.com/start");
+    });
+  });
+
+  it("a link has to be an https address with no spaces", async () => {
+    await as(db, user(alice), async (q) => {
+      for (const bad of ["http://example.com", "example.com", "javascript:alert(1)", "https://exa mple.com"]) {
+        await rejects(q, "update public.campaigns set link = $2 where id = $1", [campaignA, bad], /campaigns_link_shape/);
+      }
+    });
+  });
+});
+
 describe("posts in campaigns", () => {
   it("a post can join a campaign in its own workspace", async () => {
     await as(db, user(alice), async (q) => {

@@ -11,6 +11,8 @@ export interface CampaignView {
   startsOn: string;
   endsOn: string;
   color: string | null;
+  /** The web address the campaign sends people to, as a full https address. */
+  link: string | null;
   archived: boolean;
 }
 
@@ -36,7 +38,7 @@ export interface PlannerPost {
   campaignId: string | null;
 }
 
-const CAMPAIGN_COLUMNS = "id, name, goal, starts_on, ends_on, color, archived_at";
+const CAMPAIGN_COLUMNS = "id, name, goal, starts_on, ends_on, color, link, archived_at";
 
 function toCampaign(row: Record<string, unknown>): CampaignView {
   return {
@@ -46,6 +48,7 @@ function toCampaign(row: Record<string, unknown>): CampaignView {
     startsOn: row.starts_on as string,
     endsOn: row.ends_on as string,
     color: row.color as string | null,
+    link: row.link as string | null,
     archived: row.archived_at != null,
   };
 }
