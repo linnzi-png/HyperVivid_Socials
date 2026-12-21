@@ -69,7 +69,9 @@ This replaces the pgmq queue in `docs/spikes/scheduling-queue.md` with the same 
 3. Auth > SMTP: the built-in sender only allows a few emails an hour. Set up a custom SMTP sender before inviting testers.
 4. Google sign-in (optional): Auth > Providers > Google with a Google Cloud OAuth client, then set `NEXT_PUBLIC_GOOGLE_SIGN_IN=1`.
 5. Storage: the Free plan caps uploads at 50 MB, so the composer does too. Raising it needs the Pro plan.
-6. The publish cron, once the app is deployed (store the secret in Vault first):
+6. The scheduled jobs. They run from Vercel: `apps/web/vercel.json` lists each route under `crons`, and Vercel calls it on the production deployment with `Authorization: Bearer $CRON_SECRET`, so the secret lives in one place. Add a line there for a new job. The Supabase route below (pg_cron + pg_net) does the same from the database and is kept as the fallback; do not run both for the same route.
+
+   The publish cron from Supabase (store the secret in Vault first):
 
 ```sql
 select vault.create_secret('<CRON_SECRET>', 'cron_secret');
