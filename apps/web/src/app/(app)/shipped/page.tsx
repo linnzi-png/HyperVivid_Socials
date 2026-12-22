@@ -58,6 +58,9 @@ export default function ShippedPage() {
       <Suspense fallback={<p className="text-muted">Loading…</p>}>
         <Loaded />
       </Suspense>
+      <p className="mt-8 max-w-3xl text-sm text-body">
+        Have a blog or a changelog? <Link href="/shipped/feeds" className="text-cyan hover:underline">Post from its feed automatically</Link>, so each new entry becomes a draft without you typing anything.
+      </p>
     </>
   );
 }
