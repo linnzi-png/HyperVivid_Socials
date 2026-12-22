@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { ui } from "@/components/app/ui";
 import { TONES, TONE_LABELS, type Tone } from "@/lib/ai/captions";
+import { withLink } from "@/lib/campaign-link";
 import { splitScript, type Slide } from "@/lib/carousel";
 import { tidyScenes, type PostFormat } from "@/lib/video";
 import { CarouselMaker } from "../../../carousel/maker";
@@ -38,7 +39,7 @@ export function IdeaPostMaker({
 }: {
   workspaceId: string;
   aiEnabled: boolean;
-  idea: { id: string; title: string; notes: string; campaignId?: string };
+  idea: { id: string; title: string; notes: string; campaignId?: string; /** The link of the idea's campaign, when it has one. */ campaignLink?: string };
   /** Connected accounts that can be posted to, each with the kind of post it takes. */
   accounts: Account[];
   accountIds: string[];
@@ -75,7 +76,8 @@ export function IdeaPostMaker({
   function byHand() {
     setError(null);
     const slides = splitScript(ideaText);
-    show({ format, slides: format === "video" ? tidyScenes(slides) : slides, caption: "", title: idea.title.slice(0, 100) });
+    const post = { format, slides: format === "video" ? tidyScenes(slides) : slides, caption: "", title: idea.title.slice(0, 100) };
+    show(idea.campaignLink ? withLink(format, post, idea.campaignLink) : post);
   }
 
   const suited = written ? accounts.filter((a) => a.format === written.format).map((a) => a.id) : [];
