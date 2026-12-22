@@ -46,21 +46,23 @@ const listAccounts: Tool<McpSession> = {
   title: "List connected accounts",
   description:
     "Lists the social accounts connected to Amplivid, with the id create_post needs, the network, whether the account needs a video or image, " +
-    "whether it has posting times (needed for when=queue), and the person's time zone.",
+    "whether it has posting times (needed for when=queue), the client it belongs to (one post can only go to accounts of the same client, or to accounts with no client), and the person's time zone.",
   inputSchema: schema(noArgs),
   readOnly: true,
   async run(_args, { supabase, workspace }) {
-    const [connections, slots] = await Promise.all([
+    const [connections, slots, clients] = await Promise.all([
       supabase
         .from("social_connections")
-        .select("id, network, display_name, handle, status")
+        .select("id, network, display_name, handle, status, brand_id")
         .eq("workspace_id", workspace.id)
         .order("network")
         .order("display_name"),
       supabase.from("posting_slots").select("connection_id").eq("workspace_id", workspace.id),
+      supabase.from("brands").select("id, name").eq("workspace_id", workspace.id).is("archived_at", null),
     ]);
-    if (connections.error || slots.error) return { failed: true, text: "Amplivid could not load the connected accounts. Try again." };
+    if (connections.error || slots.error || clients.error) return { failed: true, text: "Amplivid could not load the connected accounts. Try again." };
     const withTimes = new Set((slots.data ?? []).map((s) => s.connection_id as string));
+    const clientNames = new Map((clients.data ?? []).map((c) => [c.id as string, c.name as string]));
     const accounts = (connections.data ?? []).map((c) => {
       const caps = isSocialNetwork(c.network) ? CAPABILITIES[c.network] : null;
       return {
@@ -68,6 +70,7 @@ const listAccounts: Tool<McpSession> = {
         network: c.network as string,
         name: c.display_name as string,
         handle: (c.handle as string | null) ?? null,
+        client: clientNames.get(c.brand_id as string) ?? null,
         needs_reconnect: c.status !== "active",
         needs_media: caps?.requiresMedia ?? false,
         has_posting_times: withTimes.has(c.id as string),

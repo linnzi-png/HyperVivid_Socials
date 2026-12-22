@@ -6,6 +6,7 @@ import { ui } from "@/components/app/ui";
 import { requireWorkspace } from "@/lib/auth";
 import { availability } from "@/lib/networks";
 import { getIdea, listCampaigns } from "@/lib/planner-data";
+import { listClients } from "@/lib/clients-data";
 import { listConnections } from "@/lib/posts";
 import { aiWritingEnabled } from "@/lib/ai/claude";
 import { listSlots } from "@/lib/queue-data";
@@ -23,8 +24,9 @@ async function Loaded({ searchParams }: PageProps<"/compose">) {
   const date = z.iso.date().safeParse(one(query.date)).data;
 
   const { workspace } = await requireWorkspace();
-  const [all, campaigns, idea, slots] = await Promise.all([
+  const [all, clients, campaigns, idea, slots] = await Promise.all([
     listConnections(workspace.id),
+    listClients(workspace.id),
     listCampaigns(workspace.id),
     ideaId ? getIdea(workspace.id, ideaId) : null,
     listSlots(workspace.id),
@@ -52,10 +54,12 @@ async function Loaded({ searchParams }: PageProps<"/compose">) {
         date,
       }}
       workspaceId={workspace.id}
+      clients={clients}
       accounts={connections.map((c) => ({
         id: c.id,
         network: c.network,
         name: c.displayName,
+        clientId: c.clientId,
         ready: availability(c.network) === "ready",
       }))}
     />

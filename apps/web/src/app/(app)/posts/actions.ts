@@ -1,5 +1,6 @@
 "use server";
 
+import { MIXED_CLIENTS, mixesClients } from "@/lib/clients";
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { requireWorkspace } from "@/lib/auth";
@@ -134,9 +135,21 @@ export async function cancelPost(postId: string): Promise<void> {
 }
 
 /** Re-arms failed (and cancelled) accounts and posts them now. Already published accounts are left alone. */
-export async function retryPost(postId: string): Promise<void> {
+export async function retryPost(postId: string): Promise<{ error: string } | undefined> {
+  if (!idInput.safeParse(postId).success) return { error: "That post was not found." };
+  await requireWorkspace();
+  const supabase = await createClient();
+  // An account may have moved to another client since this post was written.
+  const { data: targets, error } = await supabase.from("post_targets").select("social_connections!inner(brand_id)").eq("post_id", postId);
+  if (error) return { error: "Couldn't check this post's accounts. Try again." };
+  const accounts = (targets ?? []).map((t) => {
+    const conn = t.social_connections as unknown as { brand_id: string | null } | { brand_id: string | null }[];
+    return { clientId: (Array.isArray(conn) ? conn[0]?.brand_id : conn.brand_id) ?? null };
+  });
+  if (mixesClients(accounts)) return { error: `${MIXED_CLIENTS} Edit the post to choose one client's accounts.` };
   await setStatus(postId, { status: "scheduled", publish_at: new Date().toISOString() });
   runWorkerSoon();
+  return undefined;
 }
 
 /**
