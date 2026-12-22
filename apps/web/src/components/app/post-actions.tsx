@@ -21,7 +21,13 @@ export function PostActions({ postId, canEdit, canCancel, canRetry }: { postId: 
         </button>
       ) : null}
       {canRetry ? (
-        <button type="button" className={button} disabled={pending} onClick={() => start(() => retryPost(postId))}>
+        <button type="button" className={button} disabled={pending} onClick={() => {
+            setProblem(null);
+            start(async () => {
+              const result = await retryPost(postId);
+              if (result) setProblem(result.error);
+            });
+          }}>
           Post again now
         </button>
       ) : null}
