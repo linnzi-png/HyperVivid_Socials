@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanClientName, groupByClient, mixesClients, toggleAccount } from "./clients";
+import { cleanClientName, groupByClient, mixesClients, postsSplitByMove, toggleAccount } from "./clients";
 
 const accounts = [
   { id: "a1", clientId: "acme" },
@@ -68,5 +68,24 @@ describe("cleanClientName", () => {
   it("refuses an empty or very long name", () => {
     expect(cleanClientName("   ")).toBeNull();
     expect(cleanClientName("x".repeat(81))).toBeNull();
+  });
+});
+
+describe("postsSplitByMove", () => {
+  const others = [
+    { postId: "p1", clientId: "acme" },
+    { postId: "p1", clientId: "acme" },
+    { postId: "p2", clientId: null },
+  ];
+
+  it("counts each post once when the move would split it from its other accounts", () => {
+    expect(postsSplitByMove(others, "bolt")).toBe(2);
+    expect(postsSplitByMove(others, "acme")).toBe(1);
+    expect(postsSplitByMove(others, null)).toBe(1);
+  });
+
+  it("is zero when the account posts alone or stays with its group", () => {
+    expect(postsSplitByMove([], "bolt")).toBe(0);
+    expect(postsSplitByMove([{ postId: "p1", clientId: "acme" }], "acme")).toBe(0);
   });
 });

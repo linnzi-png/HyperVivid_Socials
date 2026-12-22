@@ -55,3 +55,11 @@ export function cleanClientName(raw: string): string | null {
   const name = raw.replace(/\s+/g, " ").trim();
   return name.length >= 1 && name.length <= CLIENT_NAME_MAX ? name : null;
 }
+
+/**
+ * How many waiting posts would end up spanning two clients if an account moved
+ * to `newClient`. `others` are the other accounts those posts go to.
+ */
+export function postsSplitByMove(others: { postId: string; clientId: string | null }[], newClient: string | null): number {
+  return new Set(others.filter((o) => (o.clientId ?? null) !== (newClient ?? null)).map((o) => o.postId)).size;
+}

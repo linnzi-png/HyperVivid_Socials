@@ -3,7 +3,7 @@
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { requireWorkspace } from "@/lib/auth";
-import { cleanClientName } from "@/lib/clients";
+import { cleanClientName, postsSplitByMove } from "@/lib/clients";
 import { revokeConnection } from "@/lib/connect/revoke";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -81,6 +81,37 @@ export async function setAccountClient(connectionId: string, clientId: string | 
   if (!ids.success) return { ok: false, error: "That account or client no longer exists." };
   const { workspace } = await requireWorkspace();
   const supabase = await createClient();
+
+  // Drafts and scheduled posts that go to this account together with others must not end up spanning two clients.
+  const { data: waiting, error: waitingError } = await supabase
+    .from("post_targets")
+    .select("post_id")
+    .eq("connection_id", ids.data.connectionId)
+    .in("status", ["draft", "scheduled"]);
+  if (waitingError) return { ok: false, error: "Couldn't check this account's posts. Try again." };
+  const postIds = [...new Set((waiting ?? []).map((t) => t.post_id as string))];
+  if (postIds.length) {
+    const { data: others, error: othersError } = await supabase
+      .from("post_targets")
+      .select("post_id, social_connections!inner(brand_id)")
+      .in("post_id", postIds)
+      .neq("connection_id", ids.data.connectionId);
+    if (othersError) return { ok: false, error: "Couldn't check this account's posts. Try again." };
+    const split = postsSplitByMove(
+      (others ?? []).map((t) => {
+        const conn = t.social_connections as unknown as { brand_id: string | null } | { brand_id: string | null }[];
+        return { postId: t.post_id as string, clientId: (Array.isArray(conn) ? conn[0]?.brand_id : conn.brand_id) ?? null };
+      }),
+      ids.data.clientId,
+    );
+    if (split > 0) {
+      return {
+        ok: false,
+        error: `This account shares ${split === 1 ? "a draft or scheduled post" : `${split} drafts or scheduled posts`} with accounts that would then belong to a different client. Change or delete ${split === 1 ? "that post" : "those posts"} first, or move the other accounts too.`,
+      };
+    }
+  }
+
   const { data, error } = await supabase
     .from("social_connections")
     .update({ brand_id: ids.data.clientId })
