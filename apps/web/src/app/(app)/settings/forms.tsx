@@ -2,7 +2,7 @@
 
 import { useActionState, useState } from "react";
 import { ui } from "@/components/app/ui";
-import { deleteAccount, type SettingsState, updateName } from "./actions";
+import { deleteAccount, revokeAiApp, type SettingsState, updateName } from "./actions";
 
 const none: SettingsState = {};
 
@@ -46,6 +46,44 @@ export function DeleteAccountForm() {
         <button type="submit" disabled={pending} className={ui.danger}>{pending ? "Deleting…" : "Delete my account"}</button>
         <button type="button" className="text-sm text-muted underline" onClick={() => setOpen(false)}>Keep my account</button>
       </div>
+    </form>
+  );
+}
+
+/** The connector's address, with a button that copies it. */
+export function ConnectorAddress({ address }: { address: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <code className="break-all rounded-lg border border-line px-3 py-2 text-sm text-ink">{address}</code>
+      <button
+        type="button"
+        className={ui.secondary}
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(address);
+            setCopied(true);
+          } catch {
+            setCopied(false);
+          }
+        }}
+      >
+        Copy
+      </button>
+      <span aria-live="polite" className="text-sm text-muted">{copied ? "Copied." : ""}</span>
+    </div>
+  );
+}
+
+export function RevokeAiAppForm({ clientId, name }: { clientId: string; name: string }) {
+  const [state, action, pending] = useActionState(revokeAiApp, none);
+  return (
+    <form action={action} className="flex flex-wrap items-center gap-3">
+      <input type="hidden" name="clientId" value={clientId} />
+      <button type="submit" disabled={pending} className="text-sm text-cyan underline" aria-label={`Remove ${name}`}>
+        {pending ? "Removing…" : "Remove"}
+      </button>
+      {state.error ? <span role="alert" className="text-sm text-ink">{state.error}</span> : null}
     </form>
   );
 }

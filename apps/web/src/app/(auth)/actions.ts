@@ -1,10 +1,10 @@
 "use server";
 
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
-import { safeNext } from "@/lib/safe-redirect";
+import { NEXT_COOKIE, safeNext } from "@/lib/safe-redirect";
 
 export interface AuthFormState {
   error?: string;
@@ -75,7 +75,16 @@ export async function signUp(_prev: AuthFormState, form: FormData): Promise<Auth
   return { message: `Check ${parsed.data.email} for a link to confirm your account.`, email };
 }
 
-export async function signInWithGoogle(): Promise<void> {
+export async function signInWithGoogle(form: FormData): Promise<void> {
+  // Where to land afterwards is kept in a short-lived cookie, not in the address Google returns to,
+  // so the return address stays the one Supabase already allows.
+  const next = safeNext(String(form.get("next") ?? ""));
+  const jar = await cookies();
+  if (next !== "/home") {
+    jar.set(NEXT_COOKIE, next, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", maxAge: 600, path: "/auth/callback" });
+  } else {
+    jar.delete({ name: NEXT_COOKIE, path: "/auth/callback" });
+  }
   const supabase = await createClient();
   const { data, error } = await supabase.auth.signInWithOAuth({
     provider: "google",
