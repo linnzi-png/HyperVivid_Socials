@@ -33,6 +33,8 @@ export interface ConnectionView {
   handle: string | null;
   avatarUrl: string | null;
   status: "active" | "needs_reconnect";
+  /** The client this account is kept under, or null for none. */
+  clientId: string | null;
 }
 
 /** Posts in the workspace, newest scheduled time first. RLS limits this to the caller's workspaces. */
@@ -75,7 +77,7 @@ export async function listConnections(workspaceId: string): Promise<ConnectionVi
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("social_connections")
-    .select("id, network, display_name, handle, avatar_url, status")
+    .select("id, network, display_name, handle, avatar_url, status, brand_id")
     .eq("workspace_id", workspaceId)
     .order("network")
     .order("display_name");
@@ -87,6 +89,7 @@ export async function listConnections(workspaceId: string): Promise<ConnectionVi
     handle: c.handle,
     avatarUrl: c.avatar_url,
     status: c.status,
+    clientId: c.brand_id,
   }));
 }
 

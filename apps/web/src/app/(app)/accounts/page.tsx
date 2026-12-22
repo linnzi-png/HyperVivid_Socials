@@ -4,7 +4,9 @@ import { NETWORK_LABELS, isSocialNetwork } from "@hypervivid/core";
 import { ui } from "@/components/app/ui";
 import { requireWorkspace } from "@/lib/auth";
 import { networkStatuses } from "@/lib/networks";
+import { listClients } from "@/lib/clients-data";
 import { listConnections } from "@/lib/posts";
+import { AccountClientSelect, ClientManager } from "./clients";
 import { DisconnectButton } from "./disconnect-button";
 
 export const metadata: Metadata = { title: "Connected accounts" };
@@ -22,7 +24,9 @@ const ERRORS: Record<string, string> = {
 async function Accounts({ searchParams }: PageProps<"/accounts">) {
   const params = await searchParams;
   const { workspace } = await requireWorkspace();
-  const connections = await listConnections(workspace.id);
+  const [connections, clients] = await Promise.all([listConnections(workspace.id), listClients(workspace.id)]);
+  const counts: Record<string, number> = {};
+  for (const c of connections) if (c.clientId) counts[c.clientId] = (counts[c.clientId] ?? 0) + 1;
   const network = typeof params.network === "string" && isSocialNetwork(params.network) ? NETWORK_LABELS[params.network] : "That network";
   const error = typeof params.error === "string" ? ERRORS[params.error] ?? ERRORS.failed : null;
   const connected = typeof params.connected === "string" && isSocialNetwork(params.connected) ? NETWORK_LABELS[params.connected] : null;
@@ -66,7 +70,17 @@ async function Accounts({ searchParams }: PageProps<"/accounts">) {
                         ) : null}
                       </span>
                     </span>
-                    <DisconnectButton connectionId={c.id} name={c.displayName || label} />
+                    <span className="flex flex-wrap items-center gap-3">
+                      {clients.length ? (
+                        <AccountClientSelect
+                          connectionId={c.id}
+                          accountName={c.displayName || label}
+                          clientId={clients.some((x) => x.id === c.clientId) ? c.clientId : null}
+                          clients={clients}
+                        />
+                      ) : null}
+                      <DisconnectButton connectionId={c.id} name={c.displayName || label} />
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -74,6 +88,7 @@ async function Accounts({ searchParams }: PageProps<"/accounts">) {
           </section>
         );
       })}
+      <ClientManager clients={clients} counts={counts} />
     </div>
   );
 }

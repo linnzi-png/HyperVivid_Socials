@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { isSocialNetwork } from "@hypervivid/core";
 import { CAPABILITIES, type MediaAsset, validatePost } from "@hypervivid/publishers";
+import { MIXED_CLIENTS, mixesClients } from "@/lib/clients";
 import { queueError } from "@/lib/queue";
 import { tiktokSoundSchema } from "@/lib/tiktok-sound";
 import { formatForNetwork, inferFormat } from "@/lib/publishing/format";
@@ -85,12 +86,16 @@ export async function checkPost(raw: PostInput, workspaceId: string, supabase: S
   // Accounts, read through RLS: only this workspace's connections come back.
   const { data: connections, error: connError } = await supabase
     .from("social_connections")
-    .select("id, network, account_kind, remote_id, display_name, status")
+    .select("id, network, account_kind, remote_id, display_name, status, brand_id")
     .eq("workspace_id", workspaceId)
     .in("id", input.connectionIds.length ? input.connectionIds : ["00000000-0000-0000-0000-000000000000"]);
   if (connError) return { ok: false, error: "Couldn't load your accounts. Try again." };
   if ((connections ?? []).length !== new Set(input.connectionIds).size) {
     return { ok: false, error: "One of those accounts is no longer connected." };
+  }
+  // An agency's clients stay apart: one post never goes to two clients' accounts. Drafts too, so none is left to slip out later.
+  if (mixesClients((connections ?? []).map((c) => ({ clientId: (c.brand_id as string | null) ?? null })))) {
+    return { ok: false, error: MIXED_CLIENTS };
   }
   if (input.when.mode === "queue") {
     // Checked before anything is saved, so the usual reason a queue add fails never leaves a stray draft behind.

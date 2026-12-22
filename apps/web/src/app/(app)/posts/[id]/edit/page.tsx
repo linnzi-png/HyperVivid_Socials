@@ -8,6 +8,7 @@ import { requireWorkspace } from "@/lib/auth";
 import { availability } from "@/lib/networks";
 import { isEditable } from "@/lib/post-edit";
 import { listCampaigns } from "@/lib/planner-data";
+import { listClients } from "@/lib/clients-data";
 import { getPostForEdit, listConnections } from "@/lib/posts";
 import { aiWritingEnabled } from "@/lib/ai/claude";
 import { listSlots } from "@/lib/queue-data";
@@ -19,9 +20,10 @@ async function Loaded({ params }: PageProps<"/posts/[id]/edit">) {
   const { id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
   const { workspace } = await requireWorkspace();
-  const [post, connections, allCampaigns, slots] = await Promise.all([
+  const [post, connections, clients, allCampaigns, slots] = await Promise.all([
     getPostForEdit(workspace.id, id),
     listConnections(workspace.id),
+    listClients(workspace.id),
     listCampaigns(workspace.id, { includeArchived: true }),
     listSlots(workspace.id),
   ]);
@@ -46,7 +48,8 @@ async function Loaded({ params }: PageProps<"/posts/[id]/edit">) {
       queueAccountIds={[...new Set(slots.map((s) => s.connectionId))]}
       campaigns={campaigns.map((c) => ({ id: c.id, name: c.archived ? `${c.name} (archived)` : c.name }))}
       workspaceId={workspace.id}
-      accounts={accounts.map((c) => ({ id: c.id, network: c.network, name: c.displayName, ready: availability(c.network) === "ready" }))}
+      clients={clients}
+      accounts={accounts.map((c) => ({ id: c.id, network: c.network, name: c.displayName, ready: availability(c.network) === "ready", clientId: c.clientId }))}
       initial={{
         postId: post.id,
         updatedAt: post.updatedAt,

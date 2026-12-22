@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransiti
 import { NETWORK_LABELS, type SocialNetwork } from "@hypervivid/core";
 import { CAPABILITIES, characterCount, validatePost } from "@hypervivid/publishers";
 import { ui } from "@/components/app/ui";
+import { groupByClient, mixesClients, toggleAccount, type Client } from "@/lib/clients";
 import { composeDraftKey, isEmptyDraft, parseComposeDraft, type ComposeDraft } from "@/lib/compose-draft";
 import { createClient } from "@/lib/supabase/client";
 import { formatForNetwork, inferFormat } from "@/lib/publishing/format";
@@ -20,6 +21,8 @@ interface Account {
   network: SocialNetwork;
   name: string;
   ready: boolean;
+  /** The client this account is kept under, or null for none. */
+  clientId: string | null;
 }
 
 interface Upload {
@@ -95,6 +98,8 @@ function startTime(date: string | undefined): Date {
 interface ComposerProps {
   workspaceId: string;
   accounts: Account[];
+  /** The agency's clients. With any, the accounts are listed by client and a post goes to one client at a time. */
+  clients?: Client[];
   initial?: ComposerInitial;
   start?: ComposerStart;
   /** Campaigns the post can be filed under. */
@@ -148,6 +153,7 @@ export function Composer(props: ComposerProps) {
 function ComposerForm({
   workspaceId,
   accounts,
+  clients = [],
   initial,
   start: startFrom,
   campaigns = [],
@@ -287,6 +293,11 @@ function ComposerForm({
       }),
     [picked, format, caption, title, media, visibility],
   );
+
+  const accountGroups = groupByClient([...accounts], clients);
+  // Listed by client only when it tells something apart: with no clients, or every account under none, the list stays flat.
+  const byClient = accountGroups.some((g) => g.id !== null);
+  const mixed = mixesClients(picked.map((a) => ({ clientId: a.clientId })));
 
   async function addFiles(files: FileList | null) {
     if (!files) return;
@@ -468,27 +479,39 @@ function ComposerForm({
       <aside className="space-y-5">
         <fieldset className={ui.card}>
           <legend className="px-1 text-sm font-semibold text-ink">Post to</legend>
-          <ul className="space-y-2">
-            {accounts.map((a) => (
-              <li key={a.id}>
-                <label className="flex items-start gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    className="mt-1"
-                    checked={selected.includes(a.id)}
-                    onChange={(e) => setSelected((s) => (e.target.checked ? [...s, a.id] : s.filter((x) => x !== a.id)))}
-                  />
-                  <span>
-                    <span className="block font-semibold text-ink">{a.name || NETWORK_LABELS[a.network]}</span>
-                    <span className="block text-muted">
-                      {NETWORK_LABELS[a.network]}
-                      {a.ready ? "" : " · posting not switched on yet"}
-                    </span>
-                  </span>
-                </label>
-              </li>
-            ))}
-          </ul>
+          {accountGroups.map((group) => (
+            <div key={group.id ?? "none"} className="mt-3 first:mt-0" role={byClient ? "group" : undefined} aria-label={byClient ? group.name : undefined}>
+              {byClient ? <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">{group.name}</p> : null}
+              <ul className="space-y-2">
+                {group.accounts.map((a) => (
+                  <li key={a.id}>
+                    <label className="flex items-start gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        className="mt-1"
+                        checked={selected.includes(a.id)}
+                        onChange={(e) => setSelected((s) => toggleAccount(s, accounts, a.id, e.target.checked))}
+                      />
+                      <span>
+                        <span className="block font-semibold text-ink">{a.name || NETWORK_LABELS[a.network]}</span>
+                        <span className="block text-muted">
+                          {NETWORK_LABELS[a.network]}
+                          {a.ready ? "" : " · posting not switched on yet"}
+                        </span>
+                      </span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+          {byClient ? (
+            <p className={`mt-3 text-xs ${mixed ? "text-spectrum-yellow" : "text-muted"}`} role={mixed ? "alert" : undefined}>
+              {mixed
+                ? "These accounts belong to different clients. Untick some so the post goes to one client."
+                : "A post goes to one client's accounts at a time. Ticking another client's account starts the list over."}
+            </p>
+          ) : null}
         </fieldset>
 
         <fieldset className={ui.card}>

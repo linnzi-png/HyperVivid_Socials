@@ -13,7 +13,7 @@ function fakeSupabase(tables: Record<string, { data?: unknown; count?: number; e
     from(table: string) {
       const answer = { data: null, count: null, error: null, ...(tables[table] ?? { data: [] }) };
       const chain: Record<string, unknown> = {};
-      for (const method of ["select", "eq", "neq", "gte", "in", "order", "limit"]) chain[method] = () => chain;
+      for (const method of ["select", "eq", "neq", "gte", "in", "is", "order", "limit"]) chain[method] = () => chain;
       chain.maybeSingle = async () => ({ ...answer, data: Array.isArray(answer.data) ? (answer.data[0] ?? null) : answer.data });
       chain.then = (resolve: (value: unknown) => unknown) => resolve(answer);
       return chain;
@@ -54,25 +54,26 @@ describe("the connector's tools", () => {
 });
 
 describe("list_accounts", () => {
-  it("says which accounts need media and which have posting times", async () => {
+  it("says which accounts need media, which have posting times and whose client they are", async () => {
     const result = await tool("list_accounts").run(
       {},
       session({
         social_connections: {
           data: [
-            { id: "a", network: "linkedin", display_name: "Dana", handle: null, status: "active" },
-            { id: "b", network: "tiktok", display_name: "dana.tt", handle: "dana.tt", status: "needs_reconnect" },
+            { id: "a", network: "linkedin", display_name: "Dana", handle: null, status: "active", brand_id: "c1" },
+            { id: "b", network: "tiktok", display_name: "dana.tt", handle: "dana.tt", status: "needs_reconnect", brand_id: null },
           ],
         },
         posting_slots: { data: [{ connection_id: "a" }] },
+        brands: { data: [{ id: "c1", name: "Acme" }] },
       }),
     );
     expect(result.failed).toBeUndefined();
     expect(result.data).toEqual({
       time_zone: "America/Detroit",
       accounts: [
-        { id: "a", network: "linkedin", name: "Dana", handle: null, needs_reconnect: false, needs_media: false, has_posting_times: true },
-        { id: "b", network: "tiktok", name: "dana.tt", handle: "dana.tt", needs_reconnect: true, needs_media: true, has_posting_times: false },
+        { id: "a", network: "linkedin", name: "Dana", handle: null, client: "Acme", needs_reconnect: false, needs_media: false, has_posting_times: true },
+        { id: "b", network: "tiktok", name: "dana.tt", handle: "dana.tt", client: null, needs_reconnect: true, needs_media: true, has_posting_times: false },
       ],
     });
   });
