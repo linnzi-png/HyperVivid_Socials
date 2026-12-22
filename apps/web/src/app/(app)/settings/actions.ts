@@ -80,3 +80,17 @@ export async function deleteAccount(_prev: SettingsState, form: FormData): Promi
   await supabase.auth.signOut();
   redirect("/account-deleted");
 }
+
+const clientIdInput = z.string().min(1).max(200);
+
+/** Takes away an AI app's access to this account. The app has to ask again to get it back. */
+export async function revokeAiApp(_prev: SettingsState, form: FormData): Promise<SettingsState> {
+  const parsed = clientIdInput.safeParse(form.get("clientId"));
+  if (!parsed.success) return { error: "That app was not found." };
+  await requireUser();
+  const supabase = await createClient();
+  const { error } = await supabase.auth.oauth.revokeGrant({ clientId: parsed.data });
+  if (error) return { error: "Couldn't remove that app. Try again." };
+  refresh();
+  return { message: "Removed." };
+}

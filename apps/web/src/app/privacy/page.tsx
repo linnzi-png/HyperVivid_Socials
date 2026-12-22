@@ -292,6 +292,13 @@ export default function PrivacyPage() {
           AI output can be wrong or unexpected. Review it before you publish; you decide what gets
           posted.
         </li>
+        <li>
+          If you choose to connect an outside AI app, such as Claude or ChatGPT, to your Amplivid
+          account, that app can read your connected accounts and your drafts and scheduled posts,
+          and can create posts for you. What you send to that app, and what it does with what it
+          reads, is covered by that app&apos;s own terms and privacy policy. You can remove an
+          app&apos;s access at any time in Settings.
+        </li>
       </ul>
 
       <h2 id="sharing">8. How we share information</h2>
