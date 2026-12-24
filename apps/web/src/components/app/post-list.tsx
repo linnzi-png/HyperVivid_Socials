@@ -2,6 +2,7 @@ import { NETWORK_LABELS } from "@hypervivid/core";
 import { ui } from "@/components/app/ui";
 import { isEditable } from "@/lib/post-edit";
 import { type PostView, summarize, type TargetStatus } from "@/lib/posts";
+import { LocalTime } from "./local-time";
 import { PostActions } from "./post-actions";
 
 const TONES = {
@@ -24,7 +25,7 @@ const TARGET_LABEL: Record<TargetStatus, string> = {
 
 function When({ iso }: { iso: string | null }) {
   if (!iso) return <span className="text-muted">No time set</span>;
-  return <time dateTime={iso} suppressHydrationWarning>{new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</time>;
+  return <LocalTime iso={iso} />;
 }
 
 export function PostList({ posts, empty }: { posts: PostView[]; empty: string }) {
