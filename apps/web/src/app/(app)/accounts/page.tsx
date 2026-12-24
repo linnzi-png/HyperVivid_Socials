@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { bareHandle } from "@/lib/local-time";
 import { Suspense } from "react";
 import { NETWORK_LABELS, isSocialNetwork } from "@hypervivid/core";
 import { ui } from "@/components/app/ui";
@@ -64,7 +65,7 @@ async function Accounts({ searchParams }: PageProps<"/accounts">) {
                       )}
                       <span>
                         <span className="block font-semibold text-ink">{c.displayName || "Unnamed account"}</span>
-                        {c.handle ? <span className="block text-sm text-muted">@{c.handle}</span> : null}
+                        {c.handle ? <span className="block text-sm text-muted">@{bareHandle(c.handle)}</span> : null}
                         {c.status === "needs_reconnect" ? (
                           <span className="block text-sm text-spectrum-yellow">Needs reconnecting. Use Connect to sign in again.</span>
                         ) : null}
