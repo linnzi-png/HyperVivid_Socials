@@ -27,7 +27,7 @@
  * - TikTok has no idempotency key, so a retried publish can post twice.
  */
 
-import { CAPABILITIES } from "../capabilities";
+import { CAPABILITIES, formatNotBuilt } from "../capabilities";
 import type { PublisherErrorCode } from "../errors";
 import type {
   AdapterContext,
@@ -391,13 +391,8 @@ export function createTikTokAdapter(config: OAuthAppConfig): PublisherAdapter {
 
   function validate(request: PublishRequest): ValidationIssue[] {
     const issues: ValidationIssue[] = [];
-    if (request.format !== "short_video") {
-      issues.push({
-        code: "unsupported_format",
-        field: "format",
-        message: "Amplivid can only post videos to TikTok for now (photo posts are not built yet).",
-      });
-    }
+    const notBuilt = formatNotBuilt("tiktok", request.format);
+    if (notBuilt) issues.push({ code: "unsupported_format", field: "format", message: notBuilt });
     if (request.caption.length > MAX_TITLE_UTF16) {
       issues.push({
         code: "caption_too_long",

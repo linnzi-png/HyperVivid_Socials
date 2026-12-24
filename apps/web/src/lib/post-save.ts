@@ -3,7 +3,7 @@ import { after } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { isSocialNetwork } from "@hypervivid/core";
-import { CAPABILITIES, type MediaAsset, validatePost } from "@hypervivid/publishers";
+import { CAPABILITIES, type MediaAsset, formatNotBuilt, validatePost } from "@hypervivid/publishers";
 import { MIXED_CLIENTS, mixesClients } from "@/lib/clients";
 import { queueError } from "@/lib/queue";
 import { tiktokSoundSchema } from "@/lib/tiktok-sound";
@@ -115,6 +115,9 @@ export async function checkPost(raw: PostInput, workspaceId: string, supabase: S
   for (const c of connections ?? []) {
     if (!isSocialNetwork(c.network)) continue;
     const caps = CAPABILITIES[c.network];
+    // What the network allows is not always what Amplivid can post yet: say so now, not at posting time.
+    const notBuilt = formatNotBuilt(c.network, formatForNetwork(format, caps));
+    if (notBuilt) issues.push(`${c.display_name} (${caps.displayName}): ${notBuilt}`);
     for (const issue of validatePost(caps, {
       account: { network: c.network, kind: c.account_kind, remoteId: c.remote_id, displayName: c.display_name },
       format: formatForNetwork(format, caps),

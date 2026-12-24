@@ -5,6 +5,7 @@ import {
   characterCount,
   createRegistry,
   isPublisherError,
+  formatNotBuilt,
   validatePost,
   type ConnectedAccount,
   type PublisherAdapter,
@@ -153,5 +154,16 @@ describe("PublisherError", () => {
     expect(expired.needsUserAction).toBe(true);
     expect(isPublisherError(expired)).toBe(true);
     expect(isPublisherError(new Error("x"))).toBe(false);
+  });
+});
+
+describe("formatNotBuilt", () => {
+  it("names the formats Amplivid cannot post yet, so saving can refuse them", () => {
+    expect(formatNotBuilt("tiktok", "short_video")).toBeNull();
+    expect(formatNotBuilt("tiktok", "carousel")).toMatch(/only post videos to TikTok/);
+    expect(formatNotBuilt("linkedin", "image")).toBeNull();
+    expect(formatNotBuilt("linkedin", "video")).toMatch(/video posts are not built yet/);
+    expect(formatNotBuilt("linkedin", "carousel")).toMatch(/carousel posts are not built yet/);
+    expect(formatNotBuilt("youtube", "short_video")).toBeNull();
   });
 });
