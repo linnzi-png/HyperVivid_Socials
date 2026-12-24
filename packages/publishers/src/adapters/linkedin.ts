@@ -28,7 +28,7 @@
  * - The post URL pattern (linkedin.com/feed/update/{urn}/) is not in these docs either.
  */
 
-import { CAPABILITIES } from "../capabilities";
+import { CAPABILITIES, formatNotBuilt } from "../capabilities";
 import type { PublisherErrorCode } from "../errors";
 import type {
   AdapterContext,
@@ -68,7 +68,6 @@ const REVOKE_URL = "https://www.linkedin.com/oauth/v2/revoke";
 const USERINFO_URL = "https://api.linkedin.com/v2/userinfo";
 const REST = "https://api.linkedin.com/rest";
 const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/gif"]);
-const SUPPORTED_FORMATS = new Set(["text", "link", "image"]);
 
 /**
  * Escapes the little text format's reserved characters so the caption posts as
@@ -195,13 +194,8 @@ export function createLinkedInAdapter(config: OAuthAppConfig): PublisherAdapter 
 
   function validate(request: PublishRequest): ValidationIssue[] {
     const issues: ValidationIssue[] = [];
-    if (!SUPPORTED_FORMATS.has(request.format)) {
-      issues.push({
-        code: "unsupported_format",
-        field: "format",
-        message: `Amplivid can post text, link and single-image posts to LinkedIn for now; ${request.format} posts are not built yet.`,
-      });
-    }
+    const notBuilt = formatNotBuilt("linkedin", request.format);
+    if (notBuilt) issues.push({ code: "unsupported_format", field: "format", message: notBuilt });
     if (request.account.kind === "organization") {
       issues.push({
         code: "unsupported_account_kind",

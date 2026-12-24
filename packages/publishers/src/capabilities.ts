@@ -1,4 +1,4 @@
-import type { NetworkCapabilities, NetworkId } from "./types";
+import type { NetworkCapabilities, NetworkId, PostFormat } from "./types";
 
 /**
  * Starting limits per network, from each network's API docs (Nov 2026).
@@ -80,3 +80,25 @@ export const CAPABILITIES: Readonly<Record<NetworkId, NetworkCapabilities>> = {
     asyncPublishing: true,
   },
 };
+
+/**
+ * What Amplivid itself can post today, where that is less than the network
+ * allows. Checked when a post is saved, so nobody schedules a post that can
+ * only fail at its posting time, and by the adapters as a last line.
+ */
+const BUILT_FORMATS: Partial<Record<NetworkId, { formats: readonly PostFormat[]; message: (format: PostFormat) => string }>> = {
+  tiktok: {
+    formats: ["short_video"],
+    message: () => "Amplivid can only post videos to TikTok for now (photo posts are not built yet).",
+  },
+  linkedin: {
+    formats: ["text", "link", "image"],
+    message: (format) => `Amplivid can post text, link and single-image posts to LinkedIn for now; ${format} posts are not built yet.`,
+  },
+};
+
+/** Why Amplivid cannot post this format to this network yet, or null when it can. */
+export function formatNotBuilt(network: NetworkId, format: PostFormat): string | null {
+  const built = BUILT_FORMATS[network];
+  return !built || built.formats.includes(format) ? null : built.message(format);
+}
