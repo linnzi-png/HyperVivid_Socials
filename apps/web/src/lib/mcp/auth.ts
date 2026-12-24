@@ -41,6 +41,17 @@ export async function authenticate(header: string | null): Promise<McpSession | 
   if (typeof claims?.sub !== "string" || claims.role !== "authenticated" || claims.is_anonymous === true) return null;
   const userId = claims.sub;
 
+  // The signature check above passes for as long as the token has not expired,
+  // which is up to an hour after the person removed the app in Settings. Asking
+  // Supabase for the user fails as soon as the app's access is removed, so a
+  // removed app is turned away on its very next request.
+  try {
+    const { data, error } = await supabase.auth.getUser(token);
+    if (error || data.user?.id !== userId) return null;
+  } catch {
+    return null;
+  }
+
   const { data: member, error: memberError } = await supabase
     .from("workspace_members")
     .select("role, workspaces (id, name, time_zone)")
