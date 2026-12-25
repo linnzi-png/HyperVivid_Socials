@@ -337,6 +337,19 @@ describe("TikTok status and errors", () => {
     expect(error.retryable).toBe(true);
   });
 
+  it("tells the person to set the TikTok account to private when the app is not approved yet", async () => {
+    const f = fakeFetch().on("POST", `${API}/post/publish/creator_info/query/`, () =>
+      json(
+        { error: { code: "unaudited_client_can_only_post_to_private_accounts", message: "Please review our integration guidelines", log_id: "x" } },
+        { status: 403 },
+      ),
+    );
+    const error = await rejection(adapter(f).publish(context, request()));
+    expect(error.code).toBe("permission_missing");
+    expect(error.message).toMatch(/set to private/);
+    expect(error.message).not.toMatch(/integration guidelines/);
+  });
+
   it("maps HTTP-200 spam_risk_too_many_posts from creator_info to rate_limited", async () => {
     const f = fakeFetch().on("POST", `${API}/post/publish/creator_info/query/`, () =>
       json({ data: {}, error: { code: "spam_risk_too_many_posts", message: "cap", log_id: "x" } }),

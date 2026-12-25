@@ -158,6 +158,12 @@ function readOptions(options: PublishRequest["options"]): TikTokOptions {
   return out;
 }
 
+/** Plain words for TikTok errors whose own text does not say what to do. */
+const PLAIN_MESSAGES: Record<string, string> = {
+  unaudited_client_can_only_post_to_private_accounts:
+    "Until TikTok approves Amplivid, it can only post to a TikTok account that is set to private. In the TikTok app go to Settings and privacy, Privacy, and turn on Private account, then post again",
+};
+
 /** Maps a TikTok API error code (error.code) to ours. Unknown codes fall back to the HTTP status. */
 function codeForTikTokError(remoteCode: string | undefined): PublisherErrorCode | undefined {
   switch (remoteCode) {
@@ -260,7 +266,7 @@ export function createTikTokAdapter(config: OAuthAppConfig): PublisherAdapter {
     if (response.ok && (remoteCode === undefined || remoteCode === "ok")) {
       return isRecord(record.data) ? record.data : {};
     }
-    const message = str(error.message) ?? `HTTP ${response.status}`;
+    const message = PLAIN_MESSAGES[remoteCode ?? ""] ?? str(error.message) ?? `HTTP ${response.status}`;
     const code = codeForTikTokError(remoteCode) ?? (response.ok ? "unknown" : undefined);
     throw errorFromResponse(http, response, {
       code,
