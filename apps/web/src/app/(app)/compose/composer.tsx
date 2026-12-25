@@ -523,7 +523,7 @@ function ComposerForm({
             </label>
           ))}
           {picked.some((a) => a.network === "tiktok") ? (
-            <p className="mt-2 text-xs text-muted">Until TikTok approves Amplivid, TikTok posts can only be &quot;Only me&quot;.</p>
+            <p className="mt-2 text-xs text-muted">Until TikTok approves Amplivid, TikTok posts can only be &quot;Only me&quot;, and your TikTok account must be set to private.</p>
           ) : null}
         </fieldset>
 
